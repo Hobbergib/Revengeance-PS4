@@ -52,8 +52,11 @@ tests must still pass. Then look at the pictures and answer:
 ### 3. Set up the build
 
 This needs Ubuntu 24.04, or WSL 2 with it. On any other Linux, use the container in the README ("On a Linux that isn't
-Ubuntu 24.04"). Tell the owner what it installs: clang 21, build tools and PacBrew's PS4 toolchain. If `sudo` asks for a
-password, let the owner type the first command.
+Ubuntu 24.04") for this step and the next, and only for them. It asks for a terminal: start it with `-d` and
+`sleep infinity` instead of `-it`, and use `docker exec`.
+
+Tell the owner what it installs: clang 21, build tools and PacBrew's PS4 toolchain. If `sudo` asks for a password, let
+the owner type the first command.
 
 ```bash
 cd "$REPO"

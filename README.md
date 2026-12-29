@@ -83,75 +83,92 @@ The package you build holds code made from your `default.xex`, so it's for your 
 
 ## Getting started
 
-**You need:** a jailbroken PS4 with **GoldHEN** and an FTP connection to it; a PC with **WSL 2** (Ubuntu, 16 GB of
-RAM, about 20 GB free); the **OpenOrbis** toolchain (PacBrew); and your **own** copy of **Metal Gear Rising:
+**You need:** a jailbroken PS4 with **GoldHEN** and an FTP connection to it; a PC with **Linux** or Windows with
+**WSL 2** (Ubuntu 24.04, 16 GB of RAM, about 20 GB free); and your **own** copy of **Metal Gear Rising:
 Revengeance** for Xbox 360, *Metal Gear Rising - Revengeance (USA, Europe) (En,Ja,Fr,De,Es,It,Pt)*, as a disc image or
 extracted.
 
 Its `default.xex` must have SHA-1 `2dffd4d46e727d4a64c331d54251c4d9a0a26edf` (title `4B4E080A`, version 0.0.0.4): the
 code generator's configuration is made for that file. Other versions aren't supported.
 
-> **Note:** the build also needs **[ps4-kit](https://github.com/iHaiDeeZ/ps4-kit)** in `~/ps4-kit`, the shared PS4 base of these ports (toolchain
-> setup, runtime, Mesa RADV for the PS4, VideoOut swapchain, packaging). This release was built with ps4-kit
-> [`6a80791`](https://github.com/iHaiDeeZ/ps4-kit/commit/6a80791).
+> **Note:** the build also needs **[ps4-kit](https://github.com/iHaiDeeZ/ps4-kit)**, the shared PS4 base of these ports
+> (toolchain setup, runtime, Mesa RADV for the PS4, VideoOut swapchain, packaging). The set-up script gets the version
+> this release was built with, [`6a80791`](https://github.com/iHaiDeeZ/ps4-kit/commit/6a80791).
 
 ### Building the package
 
-1. Install the host tools in WSL (clang 21 from [apt.llvm.org](https://apt.llvm.org) if your Ubuntu doesn't have it):
+1. Set up the tools and the sources, from this repository's folder in Ubuntu (WSL or a PC):
 
    ```bash
-   sudo apt install clang-21 lld-21 cmake ninja-build git rsync python3 python3-pil \
-       libwayland-dev libx11-xcb-dev libxau-dev libxcb1-dev libxdmcp-dev
+   sudo bash scripts/setup-linux.sh packages
    ```
-
-2. Get the sources at the commits this port is built on, and apply the patch:
 
    ```bash
-   mkdir -p ~/mgr-build/src && cd ~/mgr-build/src
-   git clone https://github.com/tuancapoo/mgr-nx-deko && cd mgr-nx-deko
-   git checkout d4bc16e && git switch -c ps4
-   git apply /path/to/MGR-PS4/patches/mgr-ps4.patch
-   cd .. && git clone --recursive https://github.com/rexglue/rexglue-sdk
-   git -C rexglue-sdk checkout c94f5eb && git -C rexglue-sdk submodule update --init --recursive
-   git clone https://github.com/renderbag/dxc-bin && git -C dxc-bin checkout 737ac9f
+   bash scripts/setup-linux.sh
    ```
 
-3. Extract your disc into `~/mgr-build/game` with upstream's extractor (or any tool that leaves `default.xex` and
+   The first command installs clang 21 (from [apt.llvm.org](https://apt.llvm.org)), the build tools and the
+   [PacBrew](https://github.com/PacBrew) OpenOrbis toolchain. The second gets ps4-kit and builds its libraries, and gets
+   the port's sources with this repository's patch. **On another Linux**, use an Ubuntu container (below).
+
+2. Extract your disc into `~/mgr-build/game` with upstream's extractor (or any tool that leaves `default.xex` and
    `media/` there):
 
    ```bash
    python3 ~/mgr-build/src/mgr-nx-deko/tools/extract_iso.py "/path/to/your.iso" -o ~/mgr-build/game
    ```
 
-4. Build, from this repository's folder in WSL:
+3. Build, from this repository's folder:
 
    ```bash
-   scripts/build-mgr.sh host
-   MGR_FLAVOR=optimised scripts/build-mgr.sh codegen
-   scripts/build-mgr.sh shaders
-   scripts/build-mgr.sh app
-   MGR_VERSION=00.09 scripts/build-mgr.sh pkg
+   bash scripts/build-mgr.sh host
+   MGR_FLAVOR=optimised bash scripts/build-mgr.sh codegen
+   bash scripts/build-mgr.sh shaders
+   bash scripts/build-mgr.sh app
+   MGR_VERSION=00.10 bash scripts/build-mgr.sh pkg
    ```
 
    `host` builds the code generator and the shader translator, `codegen` writes the game's C++ from your
    `default.xex`, `shaders` translates the shaders of your `data000.cpk`, `app` compiles the eboot (about 1.5 GB of
-   RAM per compile job) and `pkg` makes **`out/MGR-v00.09.pkg`** (title ID `MGRR00001`, about 115 MB: the game's
+   RAM per compile job) and `pkg` makes **`out/MGR-v00.10.pkg`** (title ID `MGRR00001`, about 115 MB: the game's
    files aren't in it).
 
-5. Copy your game (`default.xex` and `media/`, 7.3 GB) to the console's `/data/MGR/game_root`. From Windows, with
-   GoldHEN's FTP server on:
+4. Copy your game (`default.xex` and `media/`, 7.3 GB) to the console's `/data/MGR/game_root`, with GoldHEN's FTP server
+   on. From Linux:
+
+   ```bash
+   python3 scripts/upload-data.py ~/mgr-build/game --host YOUR_PS4_IP
+   ```
+
+   With WSL, run it from Windows instead:
 
    ```bash
    py scripts/upload-data.py --host YOUR_PS4_IP
    ```
 
-6. Copy the package to the console (FTP to `/data/pkg`) and install it with GoldHEN's **Package Installer**.
+5. Copy the package to the console (FTP to `/data/pkg`) and install it with GoldHEN's **Package Installer**.
 
 > **Tip:** an interrupted upload resumes where it stopped: files already on the console with the same size are
 > skipped.
 
-**Updating:** build the newer version and install it on top of the old one. Your game files, saves and settings in
-`/data/MGR/` stay.
+**Updating:** run `bash scripts/setup-linux.sh` again, build the newer version and install it on top of the old one.
+Your game files, saves and settings in `/data/MGR/` stay.
+
+<details>
+<summary><b>On a Linux that isn't Ubuntu 24.04</b></summary>
+
+Run the set-up and the build in a container, from this repository's folder. `podman` takes the same options.
+
+```bash
+mkdir -p ~/mgr-build ~/ps4kit-build ~/ps4-kit
+docker run -it --name mgr-build -v ~/mgr-build:/root/mgr-build -v ~/ps4kit-build:/root/ps4kit-build \
+    -v ~/ps4-kit:/root/ps4-kit -v "$PWD":/repo -w /repo --security-opt label=disable \
+    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' ubuntu:24.04
+```
+
+In it, run the same commands without `sudo`. `docker start -ai mgr-build` opens it again later.
+
+</details>
 
 ## Controls
 

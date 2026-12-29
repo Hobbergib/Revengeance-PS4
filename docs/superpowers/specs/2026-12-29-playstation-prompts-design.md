@@ -29,10 +29,11 @@ port). It is built from another version of the program, so its addresses don't f
   too small, the movie is skipped. That port adds memory when needed.
 
 **In this port:** textures are loaded in one function (`Upload`, `app/src/renut_engine/gpu/render/textures.cpp`), and
-files are opened in one (`NtCreateFile`, `sdk/src/kernel/xboxkrnl/xboxkrnl_io.cpp`).
+every path the game asks for is looked up in one place (`sdk/src/filesystem/virtual_file_system.cpp`). File sizes are
+checked at every start, so larger files are not cut short.
 
 **Already changed at your request:** holding the touch pad opens the quick menu, and the touch pad does nothing else.
-Tapping OPTIONS is Start; holding it is Back **[call]**. L3 + R3 is Ripper Mode again.
+Tapping OPTIONS is Start; holding it is Back **[call]**. L3 + R3 is Ripper Mode again. Not tried on a PS4 yet.
 
 ## 1. Icons
 
@@ -42,8 +43,9 @@ Tapping OPTIONS is Start; holding it is Back **[call]**. L3 + R3 is Ripper Mode 
 | Patch the `.cpk` archives as they are read | Works with any renderer, but archives must be rebuilt and compressed again | Was the plan before the icons turned out to be in one picture |
 | Change the `.cpk` on the console | No rebuild, but it isn't in the FPKG and changes your game copy | Not used |
 
-- **On the PC:** a tool takes the PS3's pictures from your dump and saves each one as a `.dds` file, named after a
-  checksum of the Xbox 360 picture it replaces. The compressed picture data is copied, not converted, so nothing is lost.
+- **On the PC:** a tool takes the PS3's pictures from your dump and saves each one as a `.dds` file in
+  `~/mgr-build/textures`, named after a checksum of the Xbox 360 picture it replaces (its largest level, as it is in the
+  Xbox 360's file). The compressed picture data is copied, not converted: nothing is lost.
 - **Which pictures:** a list of names in the repository, made from your `icons.md`. Size, format and mip levels must
   match, or the tool stops. If single icons sit at other places, whole blocks are copied icon by icon.
 - **Start and Back** get the PS3's START and SELECT icons, unchanged. The README's table says how to press them.
@@ -60,7 +62,8 @@ Tapping OPTIONS is Start; holding it is Back **[call]**. L3 + R3 is Ripper Mode 
 | **A folder of their own, used when it is there** | Your game copy stays whole; delete the folder to go back; both sets of movies take space on the console | **Picked** |
 | Inside the FPKG | A huge package to install again at every update | Not used |
 
-- **On the PC:** `scripts/dumps/ps3_movies.py` puts the PS3's movies together. `scripts/upload-data.py` sends them.
+- **On the PC:** `scripts/dumps/ps3_movies.py` puts the PS3's movies together. `scripts/upload-data.py` sends them there
+  with `--dest`.
 - **On the PS4:** `/data/MGR/overlay` has the same folders as the game. A file in it is opened in place of the game's
   file of that name **[call]**. The log says so. This knows nothing about movies, so other ports can use it.
 - **Memory:** when the game can't set aside enough memory for a movie, it comes from the system's memory and is given
@@ -70,8 +73,8 @@ Tapping OPTIONS is Start; holding it is Back **[call]**. L3 + R3 is Ripper Mode 
 
 ## 3. Later: live cutscenes at 1080p
 
-Cutscenes drawn by the console run at 30 frames a second, so there is time to draw them at full 1080p. The port can see
-when one runs. A separate piece of work, after icons and movies.
+Cutscenes drawn by the console run at 30 frames a second, so there may be time to draw them at full 1080p: not measured
+yet. The port can see when one runs. A separate piece of work, after icons and movies.
 
 ## Checking it
 
@@ -98,5 +101,5 @@ when one runs. A separate piece of work, after icons and movies.
 
 ## What you get at the end
 
-The tools, the changes in `patches/mgr-ps4.patch`, the build script with both steps, the guide in the README, and a short
-note on using it for another recompiled game.
+The tools, the changes in `patches/mgr-ps4.patch`, the build script with both steps, the guide in the README, and a
+short note on using it for another recompiled game.
