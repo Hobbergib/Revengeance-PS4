@@ -19,10 +19,10 @@ the original icons.
 - The FPKG holds the program only. The game's data is read from `/data/MGR/game_root`, mostly from
   `media/data000.cpk` and `media/data001.cpk`.
 - The game's normal and scatter reads both end in one function, `File::ReadSync` (`sdk/src/system/xfile.cpp`).
-- The DualShock 4 driver maps Options to Start and the **touch pad click to Back**. Share is not mapped
-  (`ps4_input_driver.cpp`, `kButtons`).
-- The quick menu opened with L3 + R3, the game's Ripper Mode. **Fixed in this version at your request:** it opens with a
-  click on the right third of the touch pad; a click anywhere else on it is still Back.
+- The DualShock 4 driver mapped Options to Start and the touch pad click to Back. The PS4 keeps Share for itself: apps
+  are never told it was pressed.
+- The quick menu opened with L3 + R3, the game's Ripper Mode. **Changed in this version at your request:** holding the
+  touch pad opens the menu, and the touch pad does nothing else. Tapping OPTIONS is Start; holding it is Back **[call]**.
 
 ## Approaches
 
@@ -48,7 +48,8 @@ the original icons.
 - Same size and layout on both consoles: use the PS3 texture as it is. The compressed blocks are only reordered for the
   Xbox 360's memory layout, so there is no quality loss.
 - Different layout: copy icon by icon into the Xbox texture, leaving all other pixels alone.
-- The PS3 has Start and Select, not Options and Share. Those icons are drawn to match the PS3 set.
+- The PS3 has Start and Select. Start becomes an OPTIONS icon, and Select (the Xbox's Back) an OPTIONS icon with a hold
+  mark, both drawn to match the PS3 set.
 - Size, format, mip levels and transparency always stay those of the Xbox texture. The build stops if they differ.
 - Archive entries that were compressed are stored compressed again **[call]**, so the game loads them the usual way.
 
@@ -79,12 +80,12 @@ the original icons.
 - **On your PS4, first:** the patched `.cpk` with your current FPKG. This proves the icons before any rebuild.
 - **On your PS4, last:** the new FPKG with the original `.cpk`, following a checklist: title and pause menus, VR and
   tutorial messages, Blade Mode, parry and finisher prompts, quick-time events, codec, customise menu, results. Also
-  Ripper Mode with L3 + R3, the codec with a left or centre touch pad click, and the quick menu with a right one.
+  Ripper Mode with L3 + R3, pause with OPTIONS, the codec with OPTIONS held, and the quick menu with the touch pad held.
 
 ## Not included
 
 - Prompts baked into the `movie_ui` videos. I'll list them if there are any, and we decide then.
-- PS5 icons, a menu switch between icon sets, and any change to controls (other than the quick menu's) or gameplay.
+- PS5 icons, a menu switch between icon sets, and any other change to controls or gameplay.
 - Publishing the FPKG or the patch: both contain game art, so they are for your own console.
 
 ## Risks
@@ -93,10 +94,11 @@ the original icons.
 - The game may check its archives in a way that rejects a changed table of contents. The first PS4 test shows this.
 - The PS3 and Xbox layouts may differ more than expected, which means more icon-by-icon work.
 
-## Open: yours to decide
+## The icon for Back
 
-**The icon for Back.** You asked for Share, but pressing Share does nothing in this port; the touch pad click is Back.
-I recommend a touch pad icon there. Both will be drawn, and one line in the tool's settings picks between them.
+You asked for a Share symbol. Share can't be used by the port, so a Share icon would name a button that does nothing. Back
+is OPTIONS held, so its icon is OPTIONS with a hold mark **[call]**. If you move Back to another button, only this icon
+changes.
 
 ## What you get at the end
 

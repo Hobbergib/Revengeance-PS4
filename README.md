@@ -37,8 +37,8 @@ GPU.
 It's a full x86-64 conversion: none of the Switch port's ARM code (fiber assembly, fault decoding, NEON rewrites) is
 carried over. The PS4 runs the SDK's x86-64 paths, built for its Jaguar CPU, with a PS4 platform layer of its own.
 
-It installs as an app on the home screen and plays with a DualShock 4. A click on the **right side of the touch pad**
-opens a quick menu for the resolution, the upscaling and a frame counter.
+It installs as an app on the home screen and plays with a DualShock 4. **Holding the touch pad**
+down opens a quick menu for the resolution, the upscaling and a frame counter.
 
 **You bring your own game.** Nothing copyrighted is in this repository or its releases: no game code, art or sound.
 The package you build holds code made from your `default.xex`, so it's for your console only.
@@ -160,18 +160,18 @@ code generator's configuration is made for that file. Other versions aren't supp
 | Cross / Circle / Square / Triangle | A / B / X / Y |
 | L1 / R1 | LB / RB |
 | L2 / R2 | Left / right trigger |
-| OPTIONS | Start |
-| Touch pad click (left side or centre) | Back |
+| OPTIONS (tap) | Start |
+| OPTIONS (hold) | Back |
 | Left / right stick | Left / right stick |
 | L3 / R3 | Stick buttons |
 | D-pad | D-pad |
 | L3 + R3 (Ripper Mode) | Both stick buttons |
-| **Touch pad click (right side)** | Open or close the quick menu |
+| **Touch pad (hold down)** | Open or close the quick menu |
 
 ## The quick menu
 
-Click the **right side of the touch pad** while playing (again, or **Circle**, to close it). The D-pad or the left
-stick moves, **Cross** picks.
+**Hold the touch pad** down for a moment while playing (again, or **Circle**, to close it). A short click does nothing.
+The D-pad or the left stick moves, **Cross** picks.
 Changes apply at once and are saved to `/data/MGR/mgr.toml` when the menu closes. The game keeps running behind the
 menu, though your pad doesn't reach it while the menu is open: pause with **OPTIONS** first.
 
