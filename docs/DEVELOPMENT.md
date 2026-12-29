@@ -92,8 +92,9 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
   can differ from the fused one in its last bit; Xenia does the same on CPUs without FMA.
 - The host generator embeds `sdk/resources/templates` when it is built: after a template change, run
   `scripts/build-mgr.sh host` before the codegen.
-- Not done: LTO across the generated units. The kit links with OpenOrbis's `ld.lld` of LLVM 12, which can't read
-  clang 21's bitcode.
+- Not done yet: LTO across the generated units. The kit links with OpenOrbis's `ld.lld` of LLVM 12, which can't read
+  clang 21's bitcode. `ld.lld-21` can: with stand-in game code, the port's own units built with `-flto=thin` link with
+  it, and `create-fself` and `check-oelf` accept the result. Not run on a console.
 
 ## Renderer
 
@@ -128,8 +129,12 @@ sound layout. The PS3's are 1280x720 at about three times the bit rate, the Xbox
 the PS3's on a console is **not tested yet**. mgr-ps5 plays 1920x1080 ones in the same game: it adds memory from the
 system heap when the movie object's own heap is too small, because the game otherwise skips the movie.
 
-**Button icons:** mgr-ps5 found all of them in one 128x1024 DXT5 texture, `ui_core.dtt`'s `core.wtb`, texture 1. Not
-compared with the PS3's yet.
+**Button icons:** all in one DXT5 texture, `ui_core.dtt`'s `core.wtb`, texture 1: 128x1024 on the Xbox 360, 512x512 on
+the PS3, with the same 78 names in the same order in `ui_core.dat`'s `core.uvd`. 26 icons and the controller differ in
+size. A `.uvd` is big-endian on both: a 16-byte header (the texture and icon counts, the offsets of the icons and
+textures), then 96 bytes an icon: the name (64), its hash, the texture's id, and as floats x, y, width, height,
+1/texture width and 1/texture height. `ui_option` and `ui_manual` have the controller pictures, and each of the three
+has one `.uid` that differs.
 
 The texture containers' layout comes from Kerilk's [noesis_bayonetta_pc](https://github.com/Kerilk/noesis_bayonetta_pc)
 (MIT) and [bayonetta_tools](https://github.com/Kerilk/bayonetta_tools) (BSD-2-Clause), the facts about icons and movies
@@ -189,6 +194,18 @@ the threads waiting on one another, which the optimised codegen and the unfused 
 
 ## Next
 
-- Renut's render thread: 81 % busy in v00.07 (17 ms a frame), so it caps a frame at about 58 fps. Its stream checks
-  hash about 545 MB/s of guest vertex data (11.7 MB a frame).
-- LTO across the generated units needs a linker that reads clang 21's bitcode.
+The fps limit is the CPU, so measure on the console first (`Detailed` frame counter and the CPU profile, same fight,
+same resolution), change one thing, measure again. In this order:
+
+1. **Renut's render thread:** 81 % busy in v00.07 (17 ms a frame), so it caps a frame at about 58 fps. Its stream checks
+   hash about 545 MB/s of guest vertex data (11.7 MB a frame), on that thread (`banjo_renut_exact_streams`). Either
+   other cores hash ahead of it, or the generated code marks the pages it writes and unchanged data is not hashed at
+   all: the renderer has that (`banjo_renut_store_cards`), but the pass that marks them (`tools/store_cards.py` in
+   banjo-nx) is not in this tree and `g_banjo_store_cards` is fixed to `false`.
+2. **LTO** with `ld.lld-21` (see "Code generation"). The Switch build has it on (`MGR_SWITCH_LTO`), the PS4's doesn't.
+3. **A steady 30 fps choice** in the quick menu, for those who prefer it to 47-60. The pacing for 30 is there: the
+   real-time cutscenes use it.
+4. **PS4 Pro:** nothing uses its extra speed yet. Needs someone with a Pro to try it.
+
+Looked at and left out: lower shadow and effect quality or presets (they save GPU time, and the GPU isn't the limit),
+and compiling shaders at build time, caching pipelines and preparing them at start (already there).

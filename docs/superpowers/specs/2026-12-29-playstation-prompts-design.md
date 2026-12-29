@@ -23,14 +23,25 @@ times the bit rate, and they look better.
 **From [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5)**, a PS5 port of the same Xbox 360 game (GPL-3.0, as this
 port). It is built from another version of the program, so its addresses don't fit ours:
 
-- Every button icon is in one 128x1024 picture (`ui_core.dtt`, `core.wtb`, texture 1). That port swaps the picture while
-  drawing, and it works. Pictures of a whole controller are in `ui_core`, `ui_option` and `ui_manual`.
+- Every button icon is in one picture (`ui_core.dtt`, `core.wtb`, texture 1). Pictures of a whole controller are in
+  `ui_core`, `ui_option` and `ui_manual`. The comparison below confirms both.
 - The game plays larger movies, even 1920x1080, but the memory it sets aside for a movie fits the disc's size. If it is
   too small, the movie is skipped. That port adds memory when needed.
 
-**In this port:** textures are loaded in one function (`Upload`, `app/src/renut_engine/gpu/render/textures.cpp`), and
-every path the game asks for is looked up in one place (`sdk/src/filesystem/virtual_file_system.cpp`). File sizes are
-checked at every start, so larger files are not cut short.
+**From your menu files (`compare_ui.py`):**
+
+- The PS3 packs its icons differently: 512x512 where the Xbox 360 has 128x1024. A small file (`core.uvd`) says where
+  each icon is. Both versions list the same 78 names in the same order.
+- 26 icons and the controller have another size on the PS3: L2 is 53x30, LT is 45x30. Put in the Xbox 360's places they
+  would be squeezed, so the PS3's picture needs the PS3's `.uvd` with it.
+- The controller screens (`ui_core`, `ui_option`, `ui_manual`) also have one layout file each (`.uid`) that differs.
+  All other layouts and nearly all texts are the same in both.
+- The PS3's `ui_core` textures take as many bytes as the Xbox 360's, `ui_manual`'s take fewer.
+- The HUD's "RT" sign (Ninja Run) has no counterpart on the PS3, and no layout file uses it.
+
+**In this port:** every path the game asks for is looked up in one place
+(`sdk/src/filesystem/virtual_file_system.cpp`). File sizes are checked at every start, so larger files are not cut
+short.
 
 **Already changed at your request:** holding the touch pad opens the quick menu, and the touch pad does nothing else.
 Tapping OPTIONS is Start; holding it is Back **[call]**. L3 + R3 is Ripper Mode again. Not tried on a PS4 yet.
@@ -39,20 +50,20 @@ Tapping OPTIONS is Start; holding it is Back **[call]**. L3 + R3 is Ripper Mode 
 
 | Approach | Trade-off | |
 |---|---|---|
-| **Swap the picture when the renderer loads it** | Small, and works on this game in mgr-ps5; the game's files are never touched; needs this renderer | **Picked** |
-| Patch the `.cpk` archives as they are read | Works with any renderer, but archives must be rebuilt and compressed again | Was the plan before the icons turned out to be in one picture |
-| Change the `.cpk` on the console | No rebuild, but it isn't in the FPKG and changes your game copy | Not used |
+| **The game reads the PS3's menu files, supplied by the package** | Exactly the PS3's icons and controller screens; your game files stay as they are; works with any renderer | **Picked** |
+| Swap the picture when the renderer loads it | Small, but 26 icons would be squeezed and the controller screens would have wrong labels | Was the plan before your files were compared |
+| Change `data000.cpk` on the console | Needs no new code, but it isn't in the FPKG and changes your game copy | Useful as a first test |
 
-- **On the PC:** a tool takes the PS3's pictures from your dump and saves each one as a `.dds` file in
-  `~/mgr-build/textures`, named after a checksum of the Xbox 360 picture it replaces (its largest level, as it is in the
-  Xbox 360's file). The compressed picture data is copied, not converted: nothing is lost.
-- **Which pictures:** a list of names in the repository, made from your `icons.md`. Size, format and mip levels must
-  match, or the tool stops. If single icons sit at other places, whole blocks are copied icon by icon.
+- **On the PC:** a tool takes `ui_core`, `ui_option` and `ui_manual` in all languages. It keeps the Xbox 360's archives
+  and puts in the PS3's `.uvd`, the `.uid` files that differ and the pictures. The compressed picture data is only put
+  in the Xbox 360's order, so nothing is lost. The result is one file with the changes to `data000.cpk`.
+- **On the PS4:** the package has that file (`/app0/patches`). When the game reads `data000.cpk`, it sees the new menu
+  files in place of the old ones; everything else comes from your copy. The file names the exact `data000.cpk` it is
+  made for (size and checksum of its index). **Another one, no change:** the original icons stay **[call]**.
+- One setting in `mgr.toml` turns it off **[call]**. `scripts/build-mgr.sh pkg` adds the file if it exists. It is your
+  game's art: never in the repository.
 - **Start and Back** get the PS3's START and SELECT icons, unchanged. The README's table says how to press them.
-- **On the PS4:** the files are in the package (`/app0/textures`). When the game loads a picture of the same size and
-  format, its checksum is compared, and a match is drawn from the package's file. **No match, no change:** the original
-  icon stays. One setting in `mgr.toml` turns it off **[call]**.
-- `scripts/build-mgr.sh pkg` adds the files if they exist. They are your game's art: never in the repository.
+- **The "RT" sign** stays as it is until we see on the PS4 whether the game shows it.
 
 ## 2. Movies
 
@@ -78,9 +89,9 @@ yet. The port can see when one runs. A separate piece of work, after icons and m
 
 ## Checking it
 
-- **Here:** tests with made-up pictures and files for the tools, the checksum, the swap and the folder. The swapped
-  picture must reach the renderer byte for byte as the PS3 has it.
-- **On your files:** your PC's agent runs the tools and looks at every swapped picture.
+- **Here:** tests with made-up files for the tools, the patched archive and the folder. With your menu files: each new
+  picture, read back, must be the PS3's byte for byte.
+- **On your PC:** your agent makes the changes file from the whole game and builds the package.
 - **On your PS4:** title and pause menus, VR and tutorial messages, Blade Mode, parry and finisher prompts, quick-time
   events, codec, customise menu, results. Ripper Mode with L3 + R3, pause with OPTIONS, the quick menu with the touch
   pad held. One movie from start to end, then all of them.
@@ -94,8 +105,7 @@ yet. The port can see when one runs. A separate piece of work, after icons and m
 
 ## Risks
 
-- The icon tool has only read made-up files so far. Your agent's run shows whether it reads the real ones.
-- Text that names a button ("Press START") may differ between the versions. `icons.md` lists the files that do.
+- The Xbox 360's program has never read the PS3's `.uid` files. The formats look the same, but only the PS4 shows it.
 - Nobody has confirmed on a console that v00.09 plays movies to the end. The first test starts with the Xbox 360's.
 - 1280x720 at three times the bit rate is more work for the PS4's CPU. The first test shows whether it keeps up.
 
