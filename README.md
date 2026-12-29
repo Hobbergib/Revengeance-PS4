@@ -19,7 +19,7 @@ in this repository, and there is no package to download: you [build your own](do
 
 | | |
 |---|---|
-| On a PC | the first movie, the menus, a VR mission and the first fight run, with PlayStation buttons |
+| On a PC | 50 minutes of play went well, with PlayStation buttons and the PS3's movies |
 | On a PS4 | next. The port this one started from ran at 47 to 60 fps in gameplay, on one PS4 |
 
 ## Controls

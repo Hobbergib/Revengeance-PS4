@@ -8,8 +8,8 @@ This goes on where `scripts/dumps/AGENT.md` ended. The extracted Xbox 360 game i
 3. A check on the PC, without the PS4: the port runs there with the real game.
 4. Frame rate measurements. The goal is a locked 60 at a fixed 720p, and at 1080p if the PS4 can hold it there.
 
-If you built `MGR-v00.10.pkg`, `v00.11` or `v00.12` with an earlier version of these steps, start again at step 1: what
-is built already is used again, and step 4 says what to leave out. Send only the new package to the PS4.
+If you built `MGR-v00.10.pkg` or a later one with an earlier version of these steps, start again at step 1: what is
+built already is used again, and step 4 says what to leave out. Send only the new package to the PS4.
 
 `REPO` is this repository. `PS3` is the owner's PS3 folder, the one that holds `PS3_GAME`.
 
@@ -81,10 +81,10 @@ The normal package:
 
 ```bash
 bash scripts/build-mgr.sh app
-MGR_VERSION=00.13 bash scripts/build-mgr.sh pkg
+MGR_VERSION=00.14 bash scripts/build-mgr.sh pkg
 ```
 
-It is `out/MGR-v00.13.pkg`, and `pkg` must say "with the PS3 icons". The logs are in `~/mgr-build/logs`. The first `app`
+It is `out/MGR-v00.14.pkg`, and `pkg` must say "with the PS3 icons". The logs are in `~/mgr-build/logs`. The first `app`
 compiles the whole game and takes long: run it in the background. After an earlier build it compiles only what changed.
 
 Then the PC version for step 6, in the background. It is the same port as a Linux program, and compiles the whole game
@@ -98,10 +98,10 @@ Last the package with LTO, also in the background and also the whole game again.
 
 ```bash
 MGR_LTO=1 bash scripts/build-mgr.sh app
-MGR_LTO=1 MGR_VERSION=00.13 bash scripts/build-mgr.sh pkg
+MGR_LTO=1 MGR_VERSION=00.14 bash scripts/build-mgr.sh pkg
 ```
 
-It is `out/MGR-v00.13-lto.pkg`. **Don't wait for it:** go on with the next steps and part A of the PS4 test. If it or
+It is `out/MGR-v00.14-lto.pkg`. **Don't wait for it:** go on with the next steps and part A of the PS4 test. If it or
 the PC version fails, for example for lack of memory, report it and go on with the normal package.
 
 ### 5. Prepare the PS3 movies
@@ -150,42 +150,30 @@ If a movie stops the game, start it with `--vfs_overlay=none` for the Xbox 360's
 for the Xbox's buttons if a menu does. That tells which of the two it is. If it doesn't start at all, report the last 30
 lines of the log and go on: the package doesn't depend on it.
 
-**The model data checks.** They moved to other CPU cores, and only the real game can show that this is safe. The owner
-plays the same fight twice, two minutes each:
+**Deleting a save.** In `v00.13` it did nothing. The owner deletes one they don't need in the game's menu, one that was
+there before this start. Copy `~/mgr-build/pc/user` (the saves) to `~/mgr-work` first. Then:
 
-```bash
-bash scripts/run-pc.sh --mgr_check_ahead_verify=true
-grep "model data checks" ~/mgr-build/pc/run.log
-```
+- Is it gone from the game's list, and still gone after the next start? Can a new game be saved in its place, and loaded?
+- Are the other saves there, and do they load?
+- `grep -E "deleting flag|Deleted|Could not delete" ~/mgr-build/pc/run.log`: each `deleting flag ... true` needs its
+  `Deleted` line. Is the file gone from the folder?
 
-This one is slow on purpose. Every line must say `test mode: 0 WRONG`. If one doesn't, report the lines, and don't send
-the package to the PS4 before the owner has an answer. Then with the checks switched on and off in turns:
+If a save that wasn't meant is gone, stop, put the copy back, report the lines, and don't send the package to the PS4.
 
-```bash
-bash scripts/run-pc.sh --banjo_renut_ab_target=19
-grep -E "model data checks|renut A/B" ~/mgr-build/pc/run.log
-```
-
-**The first movie.** On the owner's first try it stuttered when much happened, and a red shape moved beside the driver's
-head while Raiden says "We prefer 'private security provider,' sir." (yellow tie, the driver's bald head behind him).
-Find out whether the port does that or the movie itself:
-
-- Find the moment in the PS3's `ev0000` (a contact sheet with one picture every 5 seconds, then closer), and the same one
-  in the Xbox 360's. Put both next to each other as `~/mgr-work/red.png` and look: is the red shape in both files? What
-  is it?
-- Start the game with `--vfs_overlay=none` for the Xbox 360's movie. Does it stutter at the same places as the PS3's?
-- From the log of each try: the `[movie]` lines, and the `[pace]` lines while the movie ran.
+**The model data checks** passed with `v00.13` (0 WRONG in 50 minutes) and haven't changed since. To repeat them, start with
+`--mgr_check_ahead_verify=true`, play a fight, and look for `model data checks` in the log: every line must say `test
+mode: 0 WRONG`.
 
 ### 7. Report to the owner
 
-Write `~/mgr-work/report3.md` and show it to the owner as text they can copy, at most 60 lines:
+Write `~/mgr-work/report4.md` and show it to the owner as text they can copy, at most 60 lines:
 
 - the PC: Linux version, CPU threads, RAM, free disk space;
 - what worked, what didn't, and every change you made to the scripts;
 - what `ps3_icons.py` said, if it wasn't what step 3 expects;
 - the packages' sizes, how many movies are ready, and `ev0000`'s two counts;
 - step 6: how far the PC version got, the answers, and the `[patch]`, `[overlay]`, `[movie]` and error lines of its log;
-  the model data lines and the `[renut A/B]` lines of the fights; what the red shape is, and which movie stutters where;
+  what happened to the deleted save, with its lines;
 - what you saw and what you only suspect.
 
 Then offer the owner the test below.
@@ -199,33 +187,34 @@ upload. The game goes there once (7.3 GB).
 
 ```bash
 python3 scripts/upload-data.py ~/mgr-build/game --host PS4_IP
-curl --ftp-create-dirs -T out/MGR-v00.13.pkg ftp://PS4_IP:2121/data/pkg/
+curl --ftp-create-dirs -T out/MGR-v00.14.pkg ftp://PS4_IP:2121/data/pkg/
 ```
 
 The game's upload can run while the packages build.
 
-The owner installs `MGR-v00.13.pkg` with GoldHEN's Package Installer, starts it and checks:
+The owner installs `MGR-v00.14.pkg` with GoldHEN's Package Installer, starts it and checks:
 
 - Does it start, and does the first movie of a new game play to its end?
 - Are the buttons PlayStation's, in the menus and in the game (the quick-time events, Blade Mode)? Does the controller
   screen in the options look right: every label at its button, nothing missing or in the wrong place?
 - Does tapping OPTIONS pause the game? Does holding it open the codec?
 - Does L3 + R3 start Ripper Mode? Does the touch pad do nothing?
+- Does saving, loading and deleting a save work, also after the next start?
 - Is the picture whole, in the menus and in the game? This version uses all 8 of the PS4's render backends, and nobody has
   seen that on a console with this driver yet. If parts are missing, striped or flicker, or the screen stays black, set
   `mgr_gpu_all_backends = false` in `/data/MGR/mgr.toml` and start again. Report whether that helps, and keep it so.
 
 ### B. Is it a locked 60?
 
-This needs both packages: send `out/MGR-v00.13-lto.pkg` the same way. The log measures by itself: a `[pace]` line every
+This needs both packages: send `out/MGR-v00.14-lto.pkg` the same way. The log measures by itself: a `[pace]` line every
 10 seconds. The owner plays the same fight four times, a big one, for two minutes each:
 
 | Round | Package | Resolution |
 |---|---|---|
-| 1 | `MGR-v00.13.pkg` | 720 |
-| 2 | `MGR-v00.13.pkg` | 1080 |
-| 3 | `MGR-v00.13-lto.pkg` | 1080 |
-| 4 | `MGR-v00.13-lto.pkg` | 720 |
+| 1 | `MGR-v00.14.pkg` | 720 |
+| 2 | `MGR-v00.14.pkg` | 1080 |
+| 3 | `MGR-v00.14-lto.pkg` | 1080 |
+| 4 | `MGR-v00.14-lto.pkg` | 720 |
 
 - For the resolution, close the game, get `/data/MGR/mgr.toml`, set both `sa2_render_height_` lines (take the `#` away
   for 1080, put it back for 720), send it back and start the game.
@@ -245,7 +234,7 @@ fine.
 
 Last, for the slowest 720 round: set `mgr_profile_button = true` in `mgr.toml`, start the game, and hold the touch pad
 in the same fight. Get the profile from `/data/MGR/profiles/` and name its functions with
-`python3 ~/ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/v00.13.elf PROFILE_FILE` (`v00.13-lto.elf` for the LTO
+`python3 ~/ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/v00.14.elf PROFILE_FILE` (`v00.14-lto.elf` for the LTO
 package). Report the busiest threads and their functions. Then set it back to `false`.
 
 ### C. The PS3's movies
@@ -267,6 +256,6 @@ To go back, delete `/data/MGR/overlay` on the PS4: the Xbox 360's movies are sti
 
 ### Report
 
-Add to `report3.md`: the answers of A and C, the four rounds of B as a table, and from the newest log the `[patch]`,
+Add to `report4.md`: the answers of A and C, the four rounds of B as a table, and from the newest log the `[patch]`,
 `[overlay]`, `[movie]`, `[clock]` and error lines. If something doesn't start, get `/data/MGR/boot-trace.log` and
 `/data/MGR/crash.log` too.

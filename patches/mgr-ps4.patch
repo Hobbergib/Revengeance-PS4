@@ -6113,13 +6113,13 @@ index 0000000..c7adadd
 +}
 diff --git a/app/tests/test_mgr_file_changes.cpp b/app/tests/test_mgr_file_changes.cpp
 new file mode 100644
-index 0000000..19b0b37
+index 0000000..28ae351
 --- /dev/null
 +++ b/app/tests/test_mgr_file_changes.cpp
-@@ -0,0 +1,367 @@
+@@ -0,0 +1,467 @@
 +// The game's files with changes that are not in the game's folder: the overlay (vfs_overlay: a folder whose files are
-+// read in place of the game's) and the patches (vfs_patches: changed parts of a game file). On the PC, with the SDK's
-+// real host path device and files made up here. Built and run by run_mgr_file_changes_test.sh; with two arguments,
++// read in place of the game's) and the patches (vfs_patches: changed parts of a game file). And the files the game
++// deletes, its saves. On the PC, with the SDK's real host path device and files made up here. Built and run by run_mgr_file_changes_test.sh; with two arguments,
 +// <original> <patch>, it writes the patched file to standard output instead (test_ps3_icons.py).
 +
 +#include <rex/cvar.h>
@@ -6435,6 +6435,98 @@ index 0000000..19b0b37
 +  CHECK(g.Read(kArchive) == own);
 +}
 +
++// A game deletes a save through an open file: it marks it, and the last close deletes it.
++File* Open(Game& g, const char* path) {
++  Entry* entry = g.Find(path);
++  File* file = nullptr;
++  CHECK(entry && entry->Open(FileAccess::kGenericRead, &file) == X_STATUS_SUCCESS);
++  return file;
++}
++void DeletedWhenClosed() {
++  Game g({{"GameData_00", Noise(500)}, {"GameData_01", Noise(500)}});
++  g.Mount(false);
++  File* file = Open(g, "GameData_00");
++  file->entry()->SetForDeletion(true);
++  CHECK(fs::exists(g.root / "GameData_00"));
++  file->Destroy();
++  CHECK(!fs::exists(g.root / "GameData_00") && !g.Find("GameData_00"));
++  Open(g, "GameData_01")->Destroy();  // not marked
++  CHECK(fs::exists(g.root / "GameData_01") && g.Find("GameData_01"));
++}
++void DeletedAtTheLastClose() {
++  Game g({{"GameData_00", Noise(500)}});
++  g.Mount(false);
++  File *first = Open(g, "GameData_00"), *second = Open(g, "GameData_00");
++  first->entry()->SetForDeletion(true);
++  first->Destroy();
++  CHECK(fs::exists(g.root / "GameData_00") && second->entry()->size() == 500);
++  second->Destroy();
++  CHECK(!fs::exists(g.root / "GameData_00") && !g.Find("GameData_00"));
++}
++void DeletionTakenBack() {
++  Game g({{"GameData_00", Noise(500)}});
++  g.Mount(false);
++  File* file = Open(g, "GameData_00");
++  file->entry()->SetForDeletion(true);
++  file->entry()->SetForDeletion(false);
++  file->Destroy();
++  CHECK(fs::exists(g.root / "GameData_00") && g.Find("GameData_00"));
++}
++void OnlyEmptyFoldersAreDeleted() {
++  Game g({{"saves/GameData_00", Noise(500)}});
++  fs::create_directories(g.root / "empty");
++  g.Mount(false);
++  File *full = Open(g, "saves"), *empty = Open(g, "empty"), *root = Open(g, "");
++  CHECK(full->entry()->SetForDeletion(true) == X_STATUS_DIRECTORY_NOT_EMPTY);
++  CHECK(empty->entry()->SetForDeletion(true) == X_STATUS_SUCCESS);
++  root->entry()->SetForDeletion(true);
++  full->Destroy(), empty->Destroy(), root->Destroy();
++  CHECK(fs::exists(g.root / "saves/GameData_00") && g.Find("saves\\GameData_00"));
++  CHECK(!fs::exists(g.root / "empty") && !g.Find("empty"));
++}
++void FoldersFilledOutsideStay() {
++  // Files the tree doesn't know: XAM and FTP write to the same folders.
++  Game g({{"GameData_00", Noise(500)}});
++  fs::create_directories(g.root / "before");
++  fs::create_directories(g.root / "after");
++  g.Mount(false);
++  Write(g.root / "before/GameData_00", Noise(500));
++  File *before = Open(g, "before"), *after = Open(g, "after");
++  CHECK(before->entry()->SetForDeletion(true) == X_STATUS_DIRECTORY_NOT_EMPTY);
++  CHECK(after->entry()->SetForDeletion(true) == X_STATUS_SUCCESS);
++  Write(g.root / "after/GameData_00", Noise(500));
++  before->Destroy(), after->Destroy();
++  CHECK(fs::exists(g.root / "before/GameData_00") && g.Find("before"));
++  CHECK(fs::exists(g.root / "after/GameData_00") && g.Find("after"));
++}
++void GameFilesAreNotDeleted() {
++  Game g({{"default.xex", Noise(500)}});
++  File* file = Open(g, "default.xex");
++  file->entry()->SetForDeletion(true);
++  file->Destroy();
++  CHECK(fs::exists(g.root / "default.xex") && g.Find("default.xex"));
++}
++void ReplacedWhileOpen() {
++  // The mark was for the old file, which is gone already.
++  Game g({{"GameData_00", Noise(500)}});
++  g.Mount(false);
++  File* file = Open(g, "GameData_00");
++  file->entry()->SetForDeletion(true);
++  Entry* folder = file->entry()->parent();
++  CHECK(folder->Delete(file->entry()) && folder->CreateEntry("GameData_00", kFileAttributeNormal));
++  file->Destroy();
++  CHECK(fs::exists(g.root / "GameData_00") && g.Find("GameData_00"));
++}
++void ClosedAfterItsFolderIsUnmounted() {
++  Game g({{"GameData_00", Noise(500)}});
++  g.Mount(false);
++  File* file = Open(g, "GameData_00");
++  file->entry()->SetForDeletion(true);
++  g.device.reset();
++  file->Destroy();
++  CHECK(fs::exists(g.root / "GameData_00"));
++}
++
 +const struct {
 +  const char* name;
 +  void (*run)();
@@ -6449,6 +6541,14 @@ index 0000000..19b0b37
 +    {"the game reads the patched file", PatchThroughTheDevice},
 +    {"patches that don't fit leave the game's file", PatchesThatDoNotFit},
 +    {"a file in the overlay is not patched", OverlayBeforePatch},
++    {"a save the game deletes is gone when it is closed", DeletedWhenClosed},
++    {"one that is open twice goes with the last close", DeletedAtTheLastClose},
++    {"a deletion the game takes back does nothing", DeletionTakenBack},
++    {"a folder is deleted only when it is empty", OnlyEmptyFoldersAreDeleted},
++    {"a folder with files written past the port stays", FoldersFilledOutsideStay},
++    {"the game's own files are not deleted", GameFilesAreNotDeleted},
++    {"a new save is not deleted for the one it replaced", ReplacedWhileOpen},
++    {"a save can be closed after its folder", ClosedAfterItsFolderIsUnmounted},
 +};
 +
 +int WritePatched(const char* original_path, const char* patch_path) {
@@ -7238,7 +7338,7 @@ index adb21eb..e3402af 100644
    // On-disk index of the tree (backlog U2, host_path_index.cpp). Read-only devices only.
    bool ActiveIndex() const;
 diff --git a/sdk/include/rex/filesystem/devices/host_path_entry.h b/sdk/include/rex/filesystem/devices/host_path_entry.h
-index f048179..b2338d5 100644
+index f048179..e8067f5 100644
 --- a/sdk/include/rex/filesystem/devices/host_path_entry.h
 +++ b/sdk/include/rex/filesystem/devices/host_path_entry.h
 @@ -11,6 +11,7 @@
@@ -7273,12 +7373,111 @@ index f048179..b2338d5 100644
    std::unique_ptr<memory::MappedMemory> OpenMapped(memory::MappedMemory::Mode mode, size_t offset,
                                                     size_t length) override;
    void update() override;
-@@ -72,6 +78,8 @@ class HostPathEntry : public Entry {
+@@ -67,11 +73,14 @@ class HostPathEntry : public Entry {
+ 
+   std::unique_ptr<Entry> CreateEntryInternal(const std::string_view name,
+                                              uint32_t attributes) override;
++  bool IsEmpty() const override;
+   bool DeleteEntryInternal(Entry* entry) override;
+   X_STATUS RenameEntryInternal(const std::vector<std::string_view>& path_parts) override;
  
    std::filesystem::path host_path_;
    bool children_complete_ = false;
 +  bool changed_ = false;
 +  std::shared_ptr<const FilePatch> patch_;
+ };
+ 
+ }  // namespace rex::filesystem
+diff --git a/sdk/include/rex/filesystem/entry.h b/sdk/include/rex/filesystem/entry.h
+index 3dc9a15..912fe38 100644
+--- a/sdk/include/rex/filesystem/entry.h
++++ b/sdk/include/rex/filesystem/entry.h
+@@ -31,6 +31,7 @@ class XFile;
+ namespace rex::filesystem {
+ 
+ class Device;
++class Entry;
+ class File;
+ 
+ // Matches https://source.winehq.org/source/include/winternl.h#1591.
+@@ -75,6 +76,13 @@ enum FileAttributeFlags : uint32_t {
+   kFileAttributeEncrypted = 0x4000,
+ };
+ 
++// What an entry and the files open on it share, under the global critical region. A file can outlive its entry: a save
++// written again replaces the entry, and closing a save's folder ends all of them.
++struct OpenFiles {
++  Entry* entry;  // null: gone
++  int count;
++};
++
+ class Entry {
+  public:
+   virtual ~Entry();
+@@ -98,7 +106,8 @@ class Entry {
+   virtual bool SetCreateTimestamp([[maybe_unused]] uint64_t timestamp) { return false; }
+   virtual bool SetAccessTimestamp([[maybe_unused]] uint64_t timestamp) { return false; }
+   virtual bool SetWriteTimestamp([[maybe_unused]] uint64_t timestamp) { return false; }
+-  void SetForDeletion(bool delete_on_close) { delete_on_close_ = delete_on_close; }
++  // The entry is deleted when the last file open on it is closed (~File). Refused for a folder that isn't empty.
++  X_STATUS SetForDeletion(bool delete_on_close);
+ 
+   bool is_read_only() const;
+ 
+@@ -142,6 +151,8 @@ class Entry {
+     (void)attributes;
+     return nullptr;
+   }
++  // Nothing is in it, as far as a deletion needs to know. A file always is.
++  virtual bool IsEmpty() const { return children_.empty(); }
+   virtual bool DeleteEntryInternal(Entry* entry) {
+     (void)entry;
+     return false;
+@@ -165,6 +176,10 @@ class Entry {
+   uint64_t write_timestamp_;
+   std::vector<std::unique_ptr<Entry>> children_;
+   bool delete_on_close_ = false;
++
++ private:
++  friend class File;
++  std::shared_ptr<OpenFiles> open_files_;  // from the first file on
+ };
+ 
+ }  // namespace rex::filesystem
+diff --git a/sdk/include/rex/filesystem/file.h b/sdk/include/rex/filesystem/file.h
+index 7a6466a..c875076 100644
+--- a/sdk/include/rex/filesystem/file.h
++++ b/sdk/include/rex/filesystem/file.h
+@@ -13,6 +13,7 @@
+ 
+ #include <cstdint>
+ #include <filesystem>
++#include <memory>
+ #include <span>
+ 
+ #include <rex/system/xtypes.h>
+@@ -20,11 +21,12 @@
+ namespace rex::filesystem {
+ 
+ class Entry;
++struct OpenFiles;
+ 
+ class File {
+  public:
+-  File(uint32_t file_access, Entry* entry) : file_access_(file_access), entry_(entry) {}
+-  virtual ~File() = default;
++  File(uint32_t file_access, Entry* entry);
++  virtual ~File();
+ 
+   virtual void Destroy() = 0;
+ 
+@@ -75,6 +77,9 @@ class File {
+   // rex::filesystem::FileAccess
+   uint32_t file_access_ = 0;
+   Entry* entry_ = nullptr;
++
++ private:
++  std::shared_ptr<OpenFiles> open_files_;
  };
  
  }  // namespace rex::filesystem
@@ -7666,6 +7865,18 @@ index a72911e..aed494c 100644
  
    int32_t priority_ = 0;
  
+diff --git a/sdk/include/rex/system/xtypes.h b/sdk/include/rex/system/xtypes.h
+index d0e8f67..eefab70 100644
+--- a/sdk/include/rex/system/xtypes.h
++++ b/sdk/include/rex/system/xtypes.h
+@@ -61,6 +61,7 @@ typedef uint32_t X_STATUS;
+ #define X_STATUS_INSUFFICIENT_RESOURCES ((X_STATUS)0xC000009AL)
+ #define X_STATUS_MEMORY_NOT_ALLOCATED ((X_STATUS)0xC00000A0L)
+ #define X_STATUS_FILE_IS_A_DIRECTORY ((X_STATUS)0xC00000BAL)
++#define X_STATUS_DIRECTORY_NOT_EMPTY ((X_STATUS)0xC0000101L)
+ #define X_STATUS_NOT_SUPPORTED ((X_STATUS)0xC00000BBL)
+ #define X_STATUS_INVALID_PARAMETER_1 ((X_STATUS)0xC00000EFL)
+ #define X_STATUS_INVALID_PARAMETER_2 ((X_STATUS)0xC00000F0L)
 diff --git a/sdk/include/rex/thread/fiber.h b/sdk/include/rex/thread/fiber.h
 index bae1eb6..c1e2b2c 100644
 --- a/sdk/include/rex/thread/fiber.h
@@ -10162,7 +10373,7 @@ index 25ca9e6..ec2e4fd 100644
 +
  }  // namespace rex::filesystem
 diff --git a/sdk/src/filesystem/devices/host_path_entry.cpp b/sdk/src/filesystem/devices/host_path_entry.cpp
-index 65a2e9b..23fc180 100644
+index 65a2e9b..c213573 100644
 --- a/sdk/src/filesystem/devices/host_path_entry.cpp
 +++ b/sdk/src/filesystem/devices/host_path_entry.cpp
 @@ -16,6 +16,7 @@
@@ -10192,7 +10403,19 @@ index 65a2e9b..23fc180 100644
    *out_file = new HostPathFile(desired_access, this, std::move(file_handle));
    return X_STATUS_SUCCESS;
  }
-@@ -172,8 +176,8 @@ void HostPathEntry::update() {
+@@ -134,6 +138,11 @@ std::unique_ptr<Entry> HostPathEntry::CreateEntryInternal(const std::string_view
+   return std::unique_ptr<Entry>(HostPathEntry::Create(device_, this, full_path, file_info));
+ }
+ 
++bool HostPathEntry::IsEmpty() const {
++  std::error_code ec;  // "not empty" if the folder can't be read
++  return Entry::IsEmpty() && (!(attributes_ & kFileAttributeDirectory) || std::filesystem::is_empty(host_path_, ec));
++}
++
+ bool HostPathEntry::DeleteEntryInternal(Entry* entry) {
+   auto full_path = host_path_ / rex::to_path(entry->name());
+   std::error_code ec;  // avoid exception on remove/remove_all failure
+@@ -172,8 +181,8 @@ void HostPathEntry::update() {
      return;
    }
    if (file_info.type == rex::filesystem::FileInfo::Type::kFile) {
@@ -10216,6 +10439,81 @@ index 1799938..b096f4b 100644
      trace_tag_ = startup_trace::OnOpen(static_cast<HostPathDevice*>(entry->device()), entry->path());
    }
    if (file_handle_ && kb > 0 && entry && entry->is_read_only() && !wants_write) {
+diff --git a/sdk/src/filesystem/entry.cpp b/sdk/src/filesystem/entry.cpp
+index 06e8a2f..155937a 100644
+--- a/sdk/src/filesystem/entry.cpp
++++ b/sdk/src/filesystem/entry.cpp
+@@ -15,7 +15,9 @@
+ #include <rex/filesystem/device.h>
+ #include <rex/filesystem/entry.h>
+ #include <rex/filesystem/file.h>
++#include <rex/logging.h>
+ #include <rex/string.h>
++#include <rex/thread/mutex.h>
+ 
+ namespace rex::filesystem {
+ 
+@@ -34,7 +36,12 @@ Entry::Entry(Device* device, Entry* parent, const std::string_view path)
+   name_ = rex::string::utf8_find_name_from_guest_path(path);
+ }
+ 
+-Entry::~Entry() = default;
++Entry::~Entry() {
++  if (open_files_) {
++    auto global_lock = global_critical_region_.Acquire();
++    open_files_->entry = nullptr;
++  }
++}
+ 
+ void Entry::Dump(rex::string::StringBuffer* string_buffer, int indent) {
+   for (int i = 0; i < indent; ++i) {
+@@ -136,6 +143,46 @@ bool Entry::Delete() {
+   return parent_->Delete(this);
+ }
+ 
++X_STATUS Entry::SetForDeletion(bool delete_on_close) {
++  auto global_lock = global_critical_region_.Acquire();
++  if (delete_on_close && !IsEmpty()) {
++    return X_STATUS_DIRECTORY_NOT_EMPTY;
++  }
++  delete_on_close_ = delete_on_close;
++  return X_STATUS_SUCCESS;
++}
++
++File::File(uint32_t file_access, Entry* entry) : file_access_(file_access), entry_(entry) {
++  if (!entry) {
++    return;
++  }
++  auto global_lock = rex::thread::global_critical_region::AcquireDirect();
++  if (!entry->open_files_) {
++    entry->open_files_ = std::make_shared<OpenFiles>(OpenFiles{entry, 0});
++  }
++  open_files_ = entry->open_files_;
++  ++open_files_->count;
++}
++
++// The device's own file is closed by now: its class's destructor ran before this one.
++File::~File() {
++  if (!open_files_) {
++    return;
++  }
++  auto global_lock = rex::thread::global_critical_region::AcquireDirect();
++  Entry* const entry = open_files_->entry;
++  if (--open_files_->count || !entry || !entry->delete_on_close()) {
++    return;
++  }
++  const std::string path = entry->absolute_path();
++  // Deleting a folder takes all that is in it along, and something may have come into it since it was marked.
++  if (entry->parent() && entry->IsEmpty() && entry->Delete()) {
++    REXFS_INFO("Deleted {}", path);
++  } else {
++    REXFS_WARN("Could not delete {}", path);
++  }
++}
++
+ X_STATUS File::Rename(const std::filesystem::path& file_path) {
+   return entry()->Rename(file_path);
+ }
 diff --git a/sdk/src/filesystem/file_patch.cpp b/sdk/src/filesystem/file_patch.cpp
 new file mode 100644
 index 0000000..c27cb87
@@ -11005,6 +11303,19 @@ index f71e328..1ca05ee 100644
        if (io_status_block) {
          io_status_block->status = result;
          io_status_block->information = bytes_read;
+diff --git a/sdk/src/kernel/xboxkrnl/xboxkrnl_io_info.cpp b/sdk/src/kernel/xboxkrnl/xboxkrnl_io_info.cpp
+index bd5de65..6a9e183 100644
+--- a/sdk/src/kernel/xboxkrnl/xboxkrnl_io_info.cpp
++++ b/sdk/src/kernel/xboxkrnl/xboxkrnl_io_info.cpp
+@@ -278,7 +278,7 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
+     case XFileDispositionInformation: {
+       auto info = info_ptr.as<X_FILE_DISPOSITION_INFORMATION*>();
+       bool delete_on_close = info->delete_file ? true : false;
+-      file->entry()->SetForDeletion(delete_on_close);
++      result = file->entry()->SetForDeletion(delete_on_close);
+       out_length = 0;
+       REXKRNL_WARN("NtSetInformationFile set deleting flag for {} on close to: {}", file->name(),
+                    delete_on_close);
 diff --git a/sdk/src/system/CMakeLists.txt b/sdk/src/system/CMakeLists.txt
 index 8f5388d..2e6a84c 100644
 --- a/sdk/src/system/CMakeLists.txt

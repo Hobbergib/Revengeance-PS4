@@ -66,6 +66,7 @@ assembly, fault decoding, NEON) is carried over.
 | `sdk/src/input/ps4/ps4_input_driver.cpp` | DS4 through `scePad`, slot n = the n-th signed-in user; Options tapped is Start (sent when it is released), held for 0.4 s Back; the touch pad is not passed to the game; rumble; the SDL driver's keystroke logic |
 | `sdk/include/rex/ui/ps4_imgui_input.h` | the DS4 for the SDK's ImGui (Cross accepts, Circle goes back); the game gets a neutral pad while a window has the navigation focus. No window of this port takes it |
 | `sdk/src/filesystem/file_patch.{h,cpp}`, `devices/host_path_*.cpp` | the user's PS3 movies and icons in front of the game's own files (["Changed files"](#changed-files)); on every platform |
+| `sdk/src/filesystem/entry.cpp` | a file the game marks for deletion goes with its last close (`Entry::SetForDeletion`): that is how it deletes a save, and upstream only kept the mark; on every platform |
 | `sdk/src/ui/window_ps4.cpp`, `windowed_app_context_ps4.cpp`, `windowed_app_main_ps4.cpp`, `include/rex/ui/surface_ps4.h` | a 1920x1080 VideoOut window, always focused; the UI loop on a condition variable; `main` leaves through `exit()` |
 | `sdk/cmake/rexglue_ps4.cmake` | the runtime linked whole-archive, the PS4 system libraries (ScePad, SceUserService, SceAudioOut) |
 | `sdk/src/system/wait_report.cpp` | the `[waits]` and `[clock]` report (below) |
@@ -91,8 +92,8 @@ size of the file it was made for and the checksum of a part of it; one that does
 file is read. The caches above the file (read-ahead, ranges) see the changed file and need no knowledge of it.
 
 The disc's `data000.cpk` has a checksum of its index in its header (`TocCrc`). `cpk_patch.py` sets it to 0, for none,
-because how CRI makes it isn't known. A search in `default.xex` found nothing that checks it; the game hasn't run with a
-changed archive yet.
+because how CRI makes it isn't known. A search in `default.xex` found nothing that checks it; the game runs with the
+changed archive on the PC.
 
 An `.rxpatch` is little-endian: `RXPATCH1`; u32 number of ranges, u32 0; u64 original size, u64 patched size; u64
 offset, length and FNV-1a 64 of the checked part (for a `.cpk`, its index); u64 FNV-1a 64 of these 56 bytes and the
@@ -208,8 +209,8 @@ from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of
 - **The PC version** (`build-mgr.sh pc`, then `run-pc.sh`) is upstream's PC reference build, on Linux: the same
   generated code, shaders, renderer and changed files, with the PC's own Vulkan driver, SDL3's window and sound. It
   shows whether the port starts, what it draws and whether the movies play. It can't show the PS4's speed, memory
-  limits, driver, pad or package. It runs the real game (tried on one laptop): the first movie, the menus, a VR mission
-  and the first fight, with the PS3's buttons and controller screen.
+  limits, driver, pad or package. It runs the real game. On one laptop (Intel UHD 620): 50 minutes with the PS3's
+  buttons, controller screen and movies, at 43 to 58 fps in play at 720p. The GPU was the limit there (19 ms a frame).
 - **A PS4 emulator doesn't work for this port.** shadPS4 (source of 2026-12-29, `c8cca10`) looks in every shader for the
   `OrbShdr` record that Sony's compiler adds (`SearchBinaryInfo` in `src/video_core/amdgpu/regs_shader.h`) and stops
   with "Shader binary info not found" without it. This port's shaders come from Mesa's compiler, which doesn't write it.
@@ -258,7 +259,7 @@ v00.01 to v00.09 are [MGR-PS4](https://github.com/iHaiDeeZ/MGR-PS4)'s. Revengean
 | v00.07 | The rebuilt generator, the PS4's bare macro forms, the unfused multiply-adds: heavy play 47-49 fps at 1080p (game thread 16-21 ms a frame, against 33-35 in v00.05), up to 60 elsewhere |
 | v00.08 | The `[waits]` report, the `[movie]` line on scatter reads, the PC's census counters off (an atomic add per kernel call on one shared counter) |
 | v00.09 | The clock on the TSC: the game ran too fast and the story movies stalled (below) |
-| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. Back moved from the touch pad to holding OPTIONS (`libScePad` does not report Share). The PS3's button pictures and movies, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Tried on the PC only, where those two aren't used |
+| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. Back moved from the touch pad to holding OPTIONS (`libScePad` does not report Share). The PS3's button pictures and movies, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Deleting a save works. Tried on the PC only, where those two patches aren't used; the save not yet with the real game |
 
 ### The clock (v00.09)
 
@@ -292,7 +293,7 @@ resolution), change one thing, measure again. In this order:
    (`banjo_renut_ab_target = 19`). If the checks still matter after that, the generated code could mark the pages it
    writes, so that unchanged data is not hashed at all: the renderer has that (`banjo_renut_store_cards`), but the pass
    that marks them (`tools/store_cards.py` in banjo-nx) is not in this tree and `g_banjo_store_cards` is fixed to
-   `false`.
+   `false`. On the PC, `mgr_check_ahead` took 1.1 ms of 9 off the render thread's frame, with 0 WRONG in 50 minutes.
 3. **Two Mesa patches** from the newer [ps4-kit](https://github.com/iHaiDeeZ/ps4-kit): built, both need their measurement.
    `0032` makes a pipeline switch cheaper for the render thread (its author measured 1.9 to 2.5 us for one on the
    console before it). `0036` lets the GPU draw with all 8 of its render backends instead of 4, which matters most at
