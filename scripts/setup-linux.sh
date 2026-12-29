@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One-time set-up of everything scripts/build-mgr.sh needs, on Ubuntu 24.04 (a PC, WSL 2 or an ubuntu:24.04 container):
 #   sudo bash scripts/setup-linux.sh packages   the tools: clang 21, CMake, ..., PacBrew's OpenOrbis toolchain
-#   bash scripts/setup-linux.sh                 ps4-kit with its libraries, and the port's sources with this repo's patch
+#   bash scripts/setup-linux.sh                 ps4-kit (this repo's copy) with its libraries, and the port's sources with
+#                                               this repo's patch
 #
 # Needs no game files. Run it again any time: it skips what is there, and when patches/mgr-ps4.patch has changed it
 # replaces the old patch in the sources. It writes to:
@@ -40,9 +41,12 @@ packages() {
 kit() {
     local kit="$HOME/ps4-kit" psb="$HOME/ps4kit-build" zlib=/opt/pacbrew/ps4/openorbis/usr/lib/libz.a
     [ -f "$zlib" ] || { echo "run 'sudo bash $0 packages' first" >&2; exit 1; }
-    [ -d "$kit/.git" ] || git clone -q https://github.com/iHaiDeeZ/ps4-kit "$kit"
-    git -C "$kit" -c advice.detachedHead=false checkout -q 6a80791
-    # Its scripts are committed without the executable bit, and some call each other directly.
+    if [ -d "$kit/.git" ]; then  # cloned by an earlier version of this script: the same files
+        git -C "$kit" -c advice.detachedHead=false checkout -q 6a80791
+    else  # only what differs is written, so nothing compiles again without need
+        rsync -rc "$REPO/ps4-kit/" "$kit/"
+    fi
+    # Its scripts call each other directly. A clone or a Windows folder may not have the executable bit.
     find "$kit" -name "*.sh" -exec chmod +x {} +
     chmod +x "$kit"/toolchain/bin/*
     mkdir -p "$psb"/{src,build,out,logs,oelf,host-tools/bin}
