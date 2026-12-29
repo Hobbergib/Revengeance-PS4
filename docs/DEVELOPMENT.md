@@ -90,6 +90,10 @@ Both are applied once at the start, with an `[overlay]` or `[patch]` line in the
 size of the file it was made for and the checksum of a part of it; one that doesn't fit is left out, and the game's own
 file is read. The caches above the file (read-ahead, ranges) see the changed file and need no knowledge of it.
 
+The disc's `data000.cpk` has a checksum of its index in its header (`TocCrc`). `cpk_patch.py` sets it to 0, for none,
+because how CRI makes it isn't known. A search in `default.xex` found nothing that checks it; the game hasn't run with a
+changed archive yet.
+
 An `.rxpatch` is little-endian: `RXPATCH1`; u32 number of ranges, u32 0; u64 original size, u64 patched size; u64
 offset, length and FNV-1a 64 of the checked part (for a `.cpk`, its index); u64 FNV-1a 64 of these 56 bytes and the
 table; then for each range u64 offset in the patched file, u64 length, u64 place in the patch. Ranges are sorted and

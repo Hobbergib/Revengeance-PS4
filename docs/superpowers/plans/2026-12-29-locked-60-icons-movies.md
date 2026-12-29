@@ -110,7 +110,7 @@ modify `scripts/dumps/compare_ui.py` (split where the Xbox 360 keeps each block 
 **Interfaces:**
 - `cpk_patch.make_patch(cpk_path, {entry name: new bytes}) -> bytes`: new content raw, after the archive's end, at multiples
   of 2048, equal contents once; in the index only `FileOffset`, `FileSize` and `ExtractSize` of those rows change; the
-  checked part is the index. Refuses an archive with an index checksum (`TocCrc`) or a constant size column.
+  checked part is the index. Refuses a constant size column; sets an index checksum (`TocCrc`) to 0.
 - `cpk_patch.apply_patch(patch, original) -> bytes` for the checks.
 - `ps3_icons.dat_replace(archive, {name: bytes}) -> bytes`; `ps3_icons.wtb_with_ps3(xbox_wtb, ps3_wtb) -> bytes`
 - `python3 ps3_icons.py --xbox GAME --ps3 PS3 --out FOLDER` writes `FOLDER/media/data000.cpk.rxpatch`.

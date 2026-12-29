@@ -47,6 +47,22 @@ def _number_places(table):
     return 8 + rows_at, row_size, places
 
 
+def _without_checksum(f):
+    """The range that sets the index's checksum in the archive's header to 0, for none: how CRI makes it isn't known.
+    It is one number: the header around it stays as it is."""
+    f.seek(8)
+    stored = f.read(struct.unpack("<Q", f.read(8))[0])
+    masked = stored[:4] != b"@UTF"
+    table = bytearray(collect_ui._decrypt(stored) if masked else stored)
+    rows_at, _row_size, places = _number_places(table)
+    if "TocCrc" not in places:
+        raise PatchError("this archive's index has a checksum in a place this tool doesn't know")
+    at, form = places["TocCrc"]
+    struct.pack_into(form, table, rows_at + at, 0)
+    new = collect_ui._decrypt(table) if masked else bytes(table)
+    return 16 + rows_at + at, new[rows_at + at:rows_at + at + struct.calcsize(form)]
+
+
 def make_patch(path, new):
     """The patch that puts the contents 'new' ({name: bytes}) into the archive at 'path'."""
     if not new:
@@ -54,8 +70,7 @@ def make_patch(path, new):
     size = os.path.getsize(path)
     with open(path, "rb") as f:
         header, toc, base = collect_ui.index_place(f)
-        if header.get("TocCrc"):
-            raise PatchError("this archive's index has a checksum, which this tool can't renew")
+        checksum = [_without_checksum(f)] if header.get("TocCrc") else []
         f.seek(toc + 8)
         table_at, length = toc + 16, struct.unpack("<Q", f.read(8))[0]
         stored = f.read(length)
@@ -81,7 +96,7 @@ def make_patch(path, new):
             except struct.error:
                 raise PatchError("the archive would get too large for its index")
     index = collect_ui._decrypt(table) if masked else bytes(table)
-    ranges = [(table_at, index), (size, bytes(tail))]
+    ranges = sorted(checksum + [(table_at, index), (size, bytes(tail))])
     if table_at + length > size:
         raise PatchError("the archive's index lies outside it: the dump looks incomplete")
     head = HEADER.pack(MAGIC, len(ranges), 0, size, size + len(tail), table_at, length, fnv1a(stored), 0)[:-8]

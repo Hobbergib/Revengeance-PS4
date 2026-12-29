@@ -64,6 +64,18 @@ def whole(path, patch):
         return cpk_patch.Patched(f, patch).read()
 
 
+def same_as_port(path, patch):
+    """With READER: the port's own reader must read the same, and refuse the patch for another file."""
+    if not os.environ.get("READER"):
+        return
+    with open(path + ".rxpatch", "wb") as f:
+        f.write(patch)
+    assert subprocess.run([os.environ["READER"], path, path + ".rxpatch"], check=True,
+                          stdout=subprocess.PIPE).stdout == whole(path, patch)
+    assert subprocess.run([os.environ["READER"], path + ".rxpatch", path + ".rxpatch"],
+                          stderr=subprocess.PIPE).returncode == 1
+
+
 def check_cpk_patch(t):
     files = [("ui/a.dat", pack(noise(4000))), ("ui/b.dat", noise(3000)), ("em/c.dat", noise(2048)), ("d.bin", noise(9))]
     for mask in (False, True):
@@ -89,22 +101,25 @@ def check_cpk_patch(t):
                 at, size = pick.randrange(len(both) + 50), pick.randrange(4000)
                 patched.seek(at)
                 assert patched.read(size) == both[at:at + size]
-        if os.environ.get("READER"):
-            with open(path + ".rxpatch", "wb") as f:
-                f.write(patch)
-            assert subprocess.run([os.environ["READER"], path, path + ".rxpatch"], check=True,
-                                  stdout=subprocess.PIPE).stdout == both
-            assert subprocess.run([os.environ["READER"], path + ".rxpatch", path + ".rxpatch"],
-                                  stderr=subprocess.PIPE).returncode == 1
+        same_as_port(path, patch)
         assert "no ui/none.dat" in stops(cpk_patch.make_patch, path, {"ui/none.dat": b"x"})
         assert "nothing" in stops(cpk_patch.make_patch, path, {})
         with open(path, "rb") as f:
             other = io.BytesIO(original[:-3] + b"xyz")
             assert "another" in stops(cpk_patch.Patched, other, patch)
             assert "another" in stops(cpk_patch.Patched, io.BytesIO(original + b"\0"), patch)
-    with open(path, "wb") as f:
-        f.write(archive(files, TocCrc=1234))
-    assert "checksum" in stops(cpk_patch.make_patch, path, {"d.bin": b"x"})
+    for mask in (False, True):  # an index with a checksum, as in MGR's data000.cpk: the patched one says it has none
+        plain, original = (archive(files, mask=mask, TocCrc=crc, Tvers=77) for crc in (0, 1234))
+        with open(path, "wb") as f:
+            f.write(original)
+        patch = cpk_patch.make_patch(path, {"d.bin": b"x"})
+        assert read_all(path, patch) == {**read_all(path), "d.bin": (b"x", 1)}
+        with open(path, "rb") as f:
+            header = collect_ui.index_place(cpk_patch.Patched(f, patch))[0]
+        assert header["TocCrc"] == 0 and header["Tvers"] == 77
+        toc = original.index(b"TOC ")
+        assert whole(path, patch)[:toc] == plain[:toc] != original[:toc]
+        same_as_port(path, patch)
 
 
 def check_inside():
@@ -189,8 +204,8 @@ def run(folders, out):
     return said.getvalue()
 
 
-def check_tool(t):
-    folders, want = dumps(t)
+def check_tool(t, **more):
+    folders, want = dumps(t, **more)
     before = digest(t)
     out = os.path.join(t, "patches")
     said = run(folders, out)
@@ -234,10 +249,6 @@ def check_unusual_dumps():
         assert "not a folder" in stops(run, [folders[0], empty + "x"], os.path.join(t, "out"))
         assert "dump" in stops(run, folders, folders[0])  # never writes into the game
         assert "dump" in stops(run, folders, os.path.join(folders[1], "PS3_GAME"))
-    with tempfile.TemporaryDirectory() as t:
-        folders, _ = dumps(t, TocCrc=77)
-        assert "checksum" in stops(run, folders, os.path.join(t, "out"))
-        assert not os.path.exists(os.path.join(t, "out"))
 
 
 def main():
@@ -246,8 +257,9 @@ def main():
     check_inside()
     check_dat()
     check_wtb()
-    with tempfile.TemporaryDirectory() as t:
-        check_tool(t)
+    for more in {}, {"TocCrc": 77}:
+        with tempfile.TemporaryDirectory() as t:
+            check_tool(t, **more)
     check_unusual_dumps()
     print("ok")
 
