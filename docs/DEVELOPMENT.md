@@ -63,11 +63,12 @@ assembly, fault decoding, NEON) is carried over.
 | `sdk/src/core/clock_posix.cpp` (PS4 branch) | host ticks = the TSC (`sceKernelGetTscFrequency` + `rdtsc`) |
 | `sdk/src/audio/ps4/ps4_audio_system.cpp` | one `sceAudioOut` port, 48 kHz float stereo, 256-sample grain (one 360 audio frame), paced by the blocking output; 5.1 folded with the SDK's `StereoFold`; `audio_mute` |
 | `sdk/src/input/ps4/ps4_input_driver.cpp` | DS4 through `scePad`, slot n = the n-th signed-in user; rumble; the SDL driver's keystroke logic |
+| `sdk/include/rex/input/ps4/touch_pad_click.h` | the touch pad click as two buttons: the port's menu on the right third, Back everywhere else; the side is taken when the click starts |
 | `sdk/include/rex/ui/ps4_imgui_input.h` | the DS4 for the SDK's ImGui (Cross accepts, Circle goes back); the game gets a neutral pad while a window has the navigation focus |
 | `sdk/src/ui/window_ps4.cpp`, `windowed_app_context_ps4.cpp`, `windowed_app_main_ps4.cpp`, `include/rex/ui/surface_ps4.h` | a 1920x1080 VideoOut window, always focused; the UI loop on a condition variable; `main` leaves through `exit()` |
 | `sdk/cmake/rexglue_ps4.cmake` | the runtime linked whole-archive, the PS4 system libraries (ScePad, SceUserService, SceAudioOut) |
 | `sdk/src/system/wait_report.cpp` | the `[waits]` and `[clock]` report (below) |
-| `app/mgr_src/mgr_ps4.cpp`, `mgr_ps4_menu.{h,cpp}` | the data folder, the frame counter and the L3+R3 quick menu |
+| `app/mgr_src/mgr_ps4.cpp`, `mgr_ps4_menu.{h,cpp}` | the data folder, the frame counter and the quick menu (touch pad, right side). `app/tests/run_mgr_ps4_quick_menu_test.sh` runs the real pad driver and menu on the PC with a simulated pad |
 
 Link details: zstd's trace hooks are off (`ZSTD_TRACE=0`: create-fself refuses weak undefined symbols, so they would
 become imports), `--undefined=getaddrinfo` (the kit's DNS wrap without netfs), and the export caller is a `__thread`
@@ -142,6 +143,7 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
 | v00.07 | The rebuilt generator, the PS4's bare macro forms, the unfused multiply-adds: heavy play 47-49 fps at 1080p (game thread 16-21 ms a frame, against 33-35 in v00.05), up to 60 elsewhere |
 | v00.08 | The `[waits]` report, the `[movie]` line on scatter reads, the PC's census counters off (an atomic add per kernel call on one shared counter) |
 | v00.09 | The clock on the TSC: the game ran too fast and the story movies stalled (below) |
+| next | The quick menu moved from L3+R3 to a click on the touch pad's right side: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened ([issue 2](https://github.com/iHaiDeeZ/MGR-PS4/issues/2)). Not tried on a console yet |
 
 ### The clock (v00.09)
 

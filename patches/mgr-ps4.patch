@@ -73,7 +73,7 @@ index f7c3be9..30c1d31 100644
      target_compile_options(sa2 PRIVATE -ffp-contract=off -fno-strict-aliasing)
  endif()
 diff --git a/app/mgr_src/mgr_main.cpp b/app/mgr_src/mgr_main.cpp
-index c742579..bb463b3 100644
+index c742579..9ce30fe 100644
 --- a/app/mgr_src/mgr_main.cpp
 +++ b/app/mgr_src/mgr_main.cpp
 @@ -37,6 +37,10 @@ REXCVAR_DEFINE_BOOL(mgr_shared_input, true, "MGR input",
@@ -93,7 +93,7 @@ index c742579..bb463b3 100644
             "sa2_renut_msaa = 0\nswitch_profile_report = false\nswitch_profile_stacks = false\n"
 +#if REX_PLATFORM_PS4
 +           // mgr-ps4 (2026-11-04, the user's request: "upscale it"): the game's own 1280x720 (the PS4's GPU took 2-3 ms
-+           // a frame at the Switch's 360p), upscaled to the TV's 1080p by FSR 1 (renut_fsr); the L3+R3 menu changes it.
++           // a frame at the Switch's 360p), upscaled to the TV's 1080p by FSR 1 (renut_fsr); the quick menu changes it.
 +           "sa2_render_height_handheld = 720\nsa2_render_height_docked = 720\n";
 +#else
             "sa2_render_height_handheld = 360\nsa2_render_height_docked = 360\n";
@@ -115,7 +115,7 @@ index c742579..bb463b3 100644
  #endif
  
 +#if REX_PLATFORM_PS4
-+  // mgr-ps4 (2026-11-04): the frame counter and the L3+R3 quick menu (mgr_ps4_menu.cpp), for the whole session; the
++  // mgr-ps4 (2026-11-04): the frame counter and the quick menu (mgr_ps4_menu.cpp), for the whole session; the
 +  // menu saves to the configuration file ReXApp loads (mgr.toml next to the executable: /data/MGR).
 +  void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
 +    quick_menu_ = mgr::ps4::CreateQuickMenu(drawer, rex::filesystem::GetExecutableFolder() / "mgr.toml");
@@ -158,14 +158,15 @@ index 0000000..11f6823
 +}
 diff --git a/app/mgr_src/mgr_ps4_menu.cpp b/app/mgr_src/mgr_ps4_menu.cpp
 new file mode 100644
-index 0000000..2058b39
+index 0000000..435fd3a
 --- /dev/null
 +++ b/app/mgr_src/mgr_ps4_menu.cpp
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,253 @@
 +// Metal Gear Rising on the PS4 (2026-11-04, the user's request: "add quick menu l3 + r3, add frame counter"): the frame
-+// counter in the top-left corner and the quick menu that L3+R3 opens, in one ImGui dialog that lives for the whole
-+// session. The SDK's ImGui draws it (Renut's overlay, over every presented frame and on its own while the game loads),
-+// the DualShock 4 drives it (rex/ui/ps4_imgui_input.h), and the game gets a neutral pad while the menu has the focus
++// counter in the top-left corner and the quick menu, in one ImGui dialog that lives for the whole session. A click on
++// the touch pad's right side opens it (rex/input/ps4/touch_pad_click.h; it was L3+R3, the game's Ripper Mode). The
++// SDK's ImGui draws it (Renut's overlay, over every presented frame and on its own while the game loads), the
++// DualShock 4 drives it (rex/ui/ps4_imgui_input.h), and the game gets a neutral pad while the menu has the focus
 +// (ReXApp's active callback). Its settings are the cvars below and Renut's, saved to mgr.toml when it closes.
 +
 +#include "mgr_ps4_menu.h"
@@ -181,6 +182,7 @@ index 0000000..2058b39
 +#include <rex/cvar.h>
 +#include <rex/logging.h>
 +#include <rex/ui/imgui_dialog.h>
++#include <rex/ui/ps4_imgui_input.h>
 +
 +#include "renut_engine/perf/frame_stats.h"
 +
@@ -241,18 +243,16 @@ index 0000000..2058b39
 +
 + protected:
 +  void OnDraw(ImGuiIO& io) override {
-+    // L3+R3 opens and closes the menu: both down, at the moment the second one goes down.
-+    const bool combo = ImGui::IsKeyDown(ImGuiKey_GamepadL3) && ImGui::IsKeyDown(ImGuiKey_GamepadR3);
-+    if (combo && !combo_held_) {
++    // A click on the touch pad's right side opens and closes the menu. Not L3+R3: that is the game's Ripper Mode.
++    if (ImGui::IsKeyPressed(rex::ui::ps4::kMenuKey, false)) {
 +      if (state_ == State::kOpen) {
 +        Close();
 +      } else {
 +        state_ = State::kOpen;
 +        focus_ = true;
-+        REXLOG_INFO("[menu] opened (L3+R3)");
++        REXLOG_INFO("[menu] opened (touch pad, right side)");
 +      }
 +    }
-+    combo_held_ = combo;
 +    if (state_ == State::kReleasing && !AnyButtonDown()) state_ = State::kClosed;
 +    if (start_profile_ && state_ == State::kClosed) {
 +      start_profile_ = false;
@@ -374,7 +374,7 @@ index 0000000..2058b39
 +    ImGui::Separator();
 +    if (ImGui::Button("Close")) Close();
 +    ImGui::SameLine();
-+    ImGui::TextDisabled("L3+R3 or Circle closes the menu and saves the settings");
++    ImGui::TextDisabled("Touch pad (right side) or Circle closes the menu and saves the settings");
 +    // Circle closes it when no widget is being edited (ImGui's own "back" otherwise).
 +    if (state_ == State::kOpen && ImGui::IsWindowFocused() && !ImGui::IsAnyItemActive() &&
 +        ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
@@ -404,7 +404,6 @@ index 0000000..2058b39
 +
 +  std::filesystem::path config_;
 +  State state_ = State::kClosed;
-+  bool combo_held_ = false;
 +  bool focus_ = false;
 +  bool start_profile_ = false;
 +};
@@ -418,11 +417,11 @@ index 0000000..2058b39
 +}  // namespace mgr::ps4
 diff --git a/app/mgr_src/mgr_ps4_menu.h b/app/mgr_src/mgr_ps4_menu.h
 new file mode 100644
-index 0000000..9daa28f
+index 0000000..cd69301
 --- /dev/null
 +++ b/app/mgr_src/mgr_ps4_menu.h
 @@ -0,0 +1,14 @@
-+// Metal Gear Rising on the PS4: the frame counter and the L3+R3 quick menu (mgr_ps4_menu.cpp).
++// Metal Gear Rising on the PS4: the frame counter and the quick menu (mgr_ps4_menu.cpp).
 +#pragma once
 +
 +#include <filesystem>
@@ -4946,6 +4945,312 @@ index 0000000..f9e0b39
 +        color.rgb = pow(saturate(color.rgb), g_Push.param0);
 +    return float4(color.rgb, 1.0);
 +}
+diff --git a/app/tests/run_mgr_ps4_quick_menu_test.sh b/app/tests/run_mgr_ps4_quick_menu_test.sh
+new file mode 100755
+index 0000000..7a9de0a
+--- /dev/null
++++ b/app/tests/run_mgr_ps4_quick_menu_test.sh
+@@ -0,0 +1,26 @@
++#!/usr/bin/env bash
++# Builds and runs test_mgr_ps4_quick_menu.cpp on the PC: the PS4 port's real pad driver, menu input and quick menu with
++# a simulated DualShock 4. Needs sdk/thirdparty filled (MGR-PS4's scripts/build-mgr.sh does it), OpenOrbis's headers
++# (OPENORBIS) and ps4-kit (PS4_KIT). CXX: a clang++ with lld and the PC's libstdc++.
++set -euo pipefail
++ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
++CXX="${CXX:-clang++}"
++OPENORBIS="${OPENORBIS:-/opt/pacbrew/ps4/openorbis}"
++PS4_KIT="${PS4_KIT:-$HOME/ps4-kit}"
++OUT="$(mktemp -d)"
++trap 'rm -rf "$OUT"' EXIT
++# libstdc++ has the two chrono names rex/chrono/chrono.h defines for the PS4's libc++.
++printf '%s\n' '#include <chrono>' '#define clock_time_conversion port_clock_time_conversion' \
++    '#define clock_cast port_clock_cast' > "$OUT/host_shim.h"
++T="$ROOT/sdk/thirdparty"
++FLAGS=(-std=c++23 -O0 -msse4.1 -ffunction-sections -D__PS4__ -DSPDLOG_FMT_EXTERNAL -DFMT_HEADER_ONLY
++    -include "$OUT/host_shim.h" -I"$ROOT/sdk/include" -I"$ROOT/app/src" -I"$ROOT/app/mgr_src" -I"$T/fmt/include"
++    -I"$T/spdlog/include" -I"$T/imgui" -I"$T/tomlplusplus/include" -I"$T/simde" -I"$T/cli11/include"
++    -I"$PS4_KIT/runtime" -idirafter "$OPENORBIS/include")
++SOURCES=("$T"/imgui/imgui{,_draw,_tables,_widgets}.cpp "$ROOT"/sdk/src/core/{cvar,logging}.cpp
++    "$ROOT/sdk/src/input/ps4/ps4_input_driver.cpp" "$ROOT/sdk/src/ui/window_ps4.cpp" "$ROOT/sdk/src/ui/imgui_dialog.cpp"
++    "$ROOT/app/mgr_src/mgr_ps4_menu.cpp" "$ROOT/app/tests/test_mgr_ps4_quick_menu.cpp")
++printf '%s\n' "${SOURCES[@]}" | xargs -P "${JOBS:-4}" -I{} sh -c 'src="$1"; shift; exec "$@" -c "$src" -o "'"$OUT"'/$(basename "$src" .cpp).o"' _ {} "$CXX" "${FLAGS[@]}"
++# The rest of the SDK behind these files is never called here.
++"$CXX" -fuse-ld=lld -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all "$OUT"/*.o -o "$OUT/test"
++"$OUT/test"
+diff --git a/app/tests/test_mgr_ps4_quick_menu.cpp b/app/tests/test_mgr_ps4_quick_menu.cpp
+new file mode 100644
+index 0000000..54c6c59
+--- /dev/null
++++ b/app/tests/test_mgr_ps4_quick_menu.cpp
+@@ -0,0 +1,268 @@
++// The PS4 quick menu's shortcut against the game's own controls, on the PC: the real pad driver, the menus' pad reader
++// and the real quick menu, fed by a simulated DualShock 4. L3+R3 is the game's Ripper Mode, so the menu may not take
++// it, and Back (the codec) has to stay on the touch pad's click.
++// Built and run by run_mgr_ps4_quick_menu_test.sh.
++
++#include <cstdio>
++#include <cstring>
++#include <filesystem>
++#include <string>
++#include <vector>
++
++#include <imgui.h>
++#include <imgui_internal.h>
++#include <orbis/Pad.h>
++#include <orbis/UserService.h>
++#include <ps4_kit_diag.h>
++
++#include <rex/cvar.h>
++#include <rex/input/ps4/ps4_input_driver.h>
++#include <rex/ui/imgui_drawer.h>
++#include <rex/ui/ps4_imgui_input.h>
++
++#include "mgr_ps4_menu.h"
++#include "renut_engine/perf/frame_stats.h"
++
++REXCVAR_DEFINE_INT32(sa2_render_height_handheld, 720, "Test", "");
++REXCVAR_DEFINE_INT32(sa2_render_height_docked, 720, "Test", "");
++REXCVAR_DEFINE_BOOL(renut_fsr, true, "Test", "");
++REXCVAR_DEFINE_DOUBLE(renut_fsr_sharpness, 0.2, "Test", "");
++REXCVAR_DEFINE_BOOL(kernel_wait_report, true, "Test", "");
++
++// The console: one user, whose pad is g_pad.
++static OrbisPadData g_pad{};
++extern "C" {
++int32_t scePadInit(void) { return 0; }
++int32_t scePadOpen(int32_t, int32_t, int32_t, void*) { return 1; }
++int32_t scePadClose(int32_t) { return 0; }
++int32_t scePadGetHandle(int32_t, uint32_t, uint32_t) { return 1; }
++int32_t scePadSetVibration(int32_t, const OrbisPadVibeParam*) { return 0; }
++int32_t scePadReadState(int32_t, OrbisPadData* data) {
++  *data = g_pad;
++  return 0;
++}
++int32_t sceUserServiceInitialize(void*) { return 0; }
++int32_t sceUserServiceGetInitialUser(int32_t* user) { return *user = 1, 0; }
++int32_t sceUserServiceGetLoginUserIdList(OrbisUserServiceLoginUserIdList* list) {
++  for (auto& id : list->userId) id = -1;
++  list->userId[0] = 1;
++  return 0;
++}
++const char* ps4_diag_data_dir(void) { return "/tmp"; }
++void ps4_profile_set_enabled(int) {}
++bool ps4_profile_start(double, const char*) { return false; }
++int ps4_profile_running(void) { return 0; }
++}
++namespace renut::frame_stats {
++Snapshot Get() { return {}; }
++}  // namespace renut::frame_stats
++namespace rex::ui {
++void ImGuiDrawer::AddDialog(ImGuiDialog*) {}
++void ImGuiDrawer::RemoveDialog(ImGuiDialog*) {}
++ImGuiIO& ImGuiDrawer::GetIO() { return ImGui::GetIO(); }
++}  // namespace rex::ui
++
++namespace {
++
++constexpr uint16_t kBack = rex::input::X_INPUT_GAMEPAD_BACK;
++constexpr uint16_t kSticks = rex::input::X_INPUT_GAMEPAD_LEFT_THUMB | rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB;
++constexpr uint16_t kLeft = 300, kCentre = 960, kRight = 1700;  // across the touch pad (0-1919)
++
++// One run of the game: frames in which the game reads its pad and the menus are drawn, in either order.
++class Session {
++ public:
++  explicit Session(bool game_first) : game_first_(game_first), driver_(nullptr, 0) {
++    g_pad = {};
++    g_pad.connected = 1;
++    g_pad.leftStick = g_pad.rightStick = {128, 128};
++    ImGui::CreateContext();
++    ImGuiIO& io = ImGui::GetIO();
++    io.IniFilename = nullptr;
++    io.DisplaySize = ImVec2(1920, 1080);
++    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
++    rex::ui::ps4::ConfigureNavigation(io);
++    driver_.Setup();
++    driver_.set_is_active_callback([] { return rex::ui::ps4::GameReceivesGamepad(ImGui::GetIO()); });
++    std::vector<rex::input::DeviceInfo> devices;
++    driver_.EnumerateDevices(devices);
++    id_ = devices.at(0).id;
++    menu_ = mgr::ps4::CreateQuickMenu(reinterpret_cast<rex::ui::ImGuiDrawer*>(this),
++                                      std::filesystem::temp_directory_path() / "mgr-quick-menu-test.toml");
++    Run(3);
++    seen_ = 0;
++  }
++  ~Session() {
++    menu_.reset();
++    ImGui::DestroyContext();
++  }
++
++  void Press(uint32_t buttons, std::vector<uint16_t> fingers = {}) {
++    g_pad.buttons = buttons;
++    g_pad.touch = {};
++    g_pad.touch.fingers = uint8_t(fingers.size());
++    for (size_t i = 0; i < fingers.size(); ++i) g_pad.touch.touch[i].x = fingers[i];
++    Run(3);
++  }
++  void Release() { Press(0); }
++  void Tap(uint32_t buttons, std::vector<uint16_t> fingers = {}) {
++    Press(buttons, std::move(fingers));
++    Release();
++  }
++
++  bool MenuOpen() const {
++    const ImGuiWindow* w = ImGui::FindWindowByName("Metal Gear Rising: Revengeance##mgr-quick-menu");
++    return w && w->WasActive;
++  }
++  // The buttons the game has seen down since the last call.
++  uint16_t GameSaw() { return std::exchange(seen_, uint16_t(0)); }
++
++ private:
++  void Run(int frames) {
++    for (int i = 0; i < frames; ++i) {
++      if (game_first_) PollGame();
++      DrawMenus();
++      if (!game_first_) PollGame();
++    }
++  }
++  void PollGame() {
++    rex::input::X_INPUT_STATE state{};
++    driver_.GetDeviceState(id_, &state);
++    seen_ |= uint16_t(state.gamepad.buttons);
++  }
++  void DrawMenus() {  // ImGuiDrawer::Draw
++    ImGuiIO& io = ImGui::GetIO();
++    io.DeltaTime = 1.0f / 60.0f;
++    rex::ui::ps4::UiEntry entry;
++    rex::ui::ps4::ReadUiEntry(entry);
++    rex::ui::ps4::ApplyEntry(io, entry);
++    ImGui::NewFrame();
++    menu_->Draw();
++    ImGui::Render();
++    for (ImTextureData* t : ImGui::GetPlatformIO().Textures) t->SetStatus(ImTextureStatus_OK);
++  }
++
++  bool game_first_;
++  rex::input::ps4::PS4InputDriver driver_;
++  rex::input::DeviceId id_{};
++  std::unique_ptr<rex::ui::ImGuiDialog> menu_;
++  uint16_t seen_ = 0;
++};
++
++int g_failures = 0;
++const char* g_test = "";
++void Check(bool ok, const char* what) {
++  if (ok) return;
++  ++g_failures;
++  std::printf("  FAIL %s: %s\n", g_test, what);
++}
++#define CHECK(x) Check((x), #x)
++
++struct Test {
++  const char* name;
++  void (*run)(Session&);
++};
++const Test kTests[] = {
++    {"L3+R3 reaches the game and opens no menu",
++     [](Session& s) {
++       s.Press(ORBIS_PAD_BUTTON_L3 | ORBIS_PAD_BUTTON_R3);
++       CHECK(!s.MenuOpen());
++       CHECK(s.GameSaw() == kSticks);
++       s.Press(ORBIS_PAD_BUTTON_L3 | ORBIS_PAD_BUTTON_R3);
++       CHECK(s.GameSaw() == kSticks);
++     }},
++    {"a click on the touch pad's right side opens the menu and stays hidden from the game",
++     [](Session& s) {
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, {kRight});
++       CHECK(s.MenuOpen());
++       CHECK(s.GameSaw() == 0);
++     }},
++    {"a second click on the right side closes the menu",
++     [](Session& s) {
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, {kRight});
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, {kRight});
++       CHECK(!s.MenuOpen());
++       CHECK(s.GameSaw() == 0);
++       s.Tap(ORBIS_PAD_BUTTON_CROSS);
++       CHECK(s.GameSaw() == rex::input::X_INPUT_GAMEPAD_A);
++     }},
++    {"a click on the left side is Back",
++     [](Session& s) {
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, {kLeft});
++       CHECK(!s.MenuOpen());
++       CHECK(s.GameSaw() == kBack);
++     }},
++    {"a click in the centre is Back",
++     [](Session& s) {
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, {kCentre});
++       CHECK(!s.MenuOpen());
++       CHECK(s.GameSaw() == kBack);
++     }},
++    {"a click without a finger position is Back",
++     [](Session& s) {
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD);
++       CHECK(!s.MenuOpen());
++       CHECK(s.GameSaw() == kBack);
++     }},
++    {"a click with fingers on both sides is Back",
++     [](Session& s) {
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, {kRight, kLeft});
++       CHECK(!s.MenuOpen());
++       CHECK(s.GameSaw() == kBack);
++     }},
++    {"a finger sliding right during a left click opens no menu",
++     [](Session& s) {
++       s.Press(ORBIS_PAD_BUTTON_TOUCH_PAD, {kLeft});
++       s.Press(ORBIS_PAD_BUTTON_TOUCH_PAD, {kRight});
++       CHECK(!s.MenuOpen());
++       CHECK(s.GameSaw() == kBack);
++     }},
++    {"a finger sliding left during a right click sends no Back",
++     [](Session& s) {
++       s.Press(ORBIS_PAD_BUTTON_TOUCH_PAD, {kRight});
++       s.Press(ORBIS_PAD_BUTTON_TOUCH_PAD, {kLeft});
++       s.Release();
++       CHECK(s.MenuOpen());
++       CHECK(s.GameSaw() == 0);
++     }},
++    {"touching the right side without a click does nothing",
++     [](Session& s) {
++       s.Tap(0, {kRight});
++       CHECK(!s.MenuOpen());
++       CHECK(s.GameSaw() == 0);
++     }},
++    {"Circle closes the menu and the game never sees it",
++     [](Session& s) {
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, {kRight});
++       CHECK(s.MenuOpen());
++       s.Tap(ORBIS_PAD_BUTTON_CIRCLE);
++       CHECK(!s.MenuOpen());
++       CHECK(s.GameSaw() == 0);
++     }},
++    {"OPTIONS stays Start",
++     [](Session& s) {
++       s.Tap(ORBIS_PAD_BUTTON_OPTIONS);
++       CHECK(!s.MenuOpen());
++       CHECK(s.GameSaw() == rex::input::X_INPUT_GAMEPAD_START);
++     }},
++};
++
++}  // namespace
++
++int main() {
++  int failed = 0;
++  for (const bool game_first : {true, false}) {
++    std::printf("%s\n", game_first ? "the game reads the pad first" : "the menus read the pad first");
++    for (const Test& test : kTests) {
++      const int before = g_failures;
++      g_test = test.name;
++      {
++        Session session(game_first);
++        test.run(session);
++      }
++      if (g_failures == before) std::printf("  ok   %s\n", test.name);
++      failed += g_failures != before;
++    }
++  }
++  std::printf("%d of %zu failed\n", failed, 2 * std::size(kTests));
++  return failed != 0;
++}
 diff --git a/app/thirdparty/plume/plume_render_interface_types.h b/app/thirdparty/plume/plume_render_interface_types.h
 index aaa2e10..ce5567a 100644
 --- a/app/thirdparty/plume/plume_render_interface_types.h
@@ -5312,10 +5617,10 @@ index 3e980d4..9bac7bd 100644
  #endif
 diff --git a/sdk/include/rex/input/ps4/ps4_input_driver.h b/sdk/include/rex/input/ps4/ps4_input_driver.h
 new file mode 100644
-index 0000000..b647c40
+index 0000000..4a15358
 --- /dev/null
 +++ b/sdk/include/rex/input/ps4/ps4_input_driver.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,69 @@
 +/**
 + * @file        rex/input/ps4/ps4_input_driver.h
 + * @brief       Input driver for DualShock 4 pads on the PS4 through libScePad
@@ -5332,6 +5637,7 @@ index 0000000..b647c40
 +#include <vector>
 +
 +#include <rex/input/input_driver.h>
++#include <rex/input/ps4/touch_pad_click.h>
 +
 +namespace rex::input::ps4 {
 +
@@ -5352,9 +5658,6 @@ index 0000000..b647c40
 +  X_RESULT GetDeviceKeystroke(DeviceId id, uint32_t flags,
 +                              X_INPUT_KEYSTROKE* out_keystroke) override;
 +
-+  // L3+R3 pressed together since the last call (any pad): the port's quick menu.
-+  static bool TakeMenuCombo();
-+
 + private:
 +  enum class RepeatState { kIdle, kWaiting, kRepeating };
 +
@@ -5368,7 +5671,7 @@ index 0000000..b647c40
 +    bool is_active = true;
 +    uint16_t vibration_left = 0, vibration_right = 0;
 +    bool vibration_sent = false;
-+    bool combo_held = false;
++    TouchPadClick touch_click;
 +    // Keystrokes (XInputGetKeystroke)
 +    uint64_t key_buttons = 0;
 +    RepeatState repeat_state = RepeatState::kIdle;
@@ -5384,6 +5687,61 @@ index 0000000..b647c40
 +  std::array<Slot, kSlotCount> slots_;
 +  uint32_t connection_counter_ = 0;
 +  bool initialized_ = false;
++};
++
++}  // namespace rex::input::ps4
+diff --git a/sdk/include/rex/input/ps4/touch_pad_click.h b/sdk/include/rex/input/ps4/touch_pad_click.h
+new file mode 100644
+index 0000000..11b7ba9
+--- /dev/null
++++ b/sdk/include/rex/input/ps4/touch_pad_click.h
+@@ -0,0 +1,49 @@
++/**
++ * @file        rex/input/ps4/touch_pad_click.h
++ * @brief       The DualShock 4's touch pad click as two buttons: Back, and the port's menu on the right side
++ *
++ * @license     BSD 3-Clause License
++ *              See LICENSE file in the project root for full license text.
++ */
++
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++
++#include <orbis/Pad.h>
++
++namespace rex::input::ps4 {
++
++// The pad has one button under the whole touch pad. The 360's games use every other button and their combinations
++// (L3+R3 is Metal Gear Rising's Ripper Mode), so a port's own menu takes the click on the right third of the touch pad
++// and the game keeps Back everywhere else, the centre included.
++//
++// The side is where the fingers are when the click starts and stays until it ends: a finger that slides across does not
++// turn one button into the other. Without a finger position, or with a finger elsewhere as well, the click is Back.
++//
++// Each reader of the pad (the input driver, the menus) keeps its own and gives it every reading.
++class TouchPadClick {
++ public:
++  void Update(const OrbisPadData& data) {
++    const bool down = (data.buttons & ORBIS_PAD_BUTTON_TOUCH_PAD) != 0;
++    if (down && !down_) right_ = OnRightSide(data.touch);
++    down_ = down;
++  }
++  bool back() const { return down_ && !right_; }
++  bool menu() const { return down_ && right_; }
++
++ private:
++  static constexpr uint16_t kRightSideX = 1280;  // of the DualShock 4's 1920
++
++  static bool OnRightSide(const OrbisPadTouchData& touch) {
++    const int fingers = std::min<int>(touch.fingers, ORBIS_PAD_MAX_TOUCH_NUM);
++    return fingers > 0 && std::all_of(touch.touch, touch.touch + fingers,
++                                      [](const OrbisPadTouch& t) { return t.x >= kRightSideX; });
++  }
++
++  bool down_ = false;
++  bool right_ = false;
 +};
 +
 +}  // namespace rex::input::ps4
@@ -5618,10 +5976,10 @@ index bae1eb6..c1e2b2c 100644
    std::vector<uint8_t> stack_;
 diff --git a/sdk/include/rex/ui/ps4_imgui_input.h b/sdk/include/rex/ui/ps4_imgui_input.h
 new file mode 100644
-index 0000000..243a1a6
+index 0000000..6d6eb56
 --- /dev/null
 +++ b/sdk/include/rex/ui/ps4_imgui_input.h
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,148 @@
 +/**
 + * @file        rex/ui/ps4_imgui_input.h
 + * @brief       The DualShock 4 for the SDK's ImGui menus on the PS4
@@ -5639,7 +5997,7 @@ index 0000000..243a1a6
 +/*
 + * The menus with the DualShock 4
 + *
-+ * The PS4 has no mouse or keyboard for the menus (the SDK's, and an app's own such as MGR's L3+R3 quick menu): the
++ * The PS4 has no mouse or keyboard for the menus (the SDK's, and an app's own such as MGR's quick menu): the
 + * pad of the user who started the app drives them, as switch_imgui_input.h does on the Switch.
 + *
 + *  - window_ps4.cpp reads the pad (ReadUiEntry): libScePad's state through the handle the input driver opened
@@ -5649,7 +6007,8 @@ index 0000000..243a1a6
 + *
 + * Buttons as in the PS4's own menus: Cross accepts, Circle goes back, Triangle edits a field, the D-pad moves, the left
 + * stick scrolls, L1/R1 change tabs. Square is not passed: held, it is ImGui's window selector, which takes the focus
-+ * away from the menu. L3 and R3 are passed (nothing in ImGui uses them): an app's dialog reads them for its shortcut.
++ * away from the menu. A click on the touch pad's right side is kMenuKey (nothing in ImGui uses it): an app's dialog
++ * reads it for its shortcut (rex/input/ps4/touch_pad_click.h).
 + */
 +namespace rex::ui::ps4 {
 +
@@ -5674,6 +6033,7 @@ index 0000000..243a1a6
 +struct UiEntry {
 +  bool connected = false;
 +  uint32_t buttons = 0;
++  bool menu = false;  // the touch pad clicked on its right side (then not in buttons)
 +  // -32767..32767, up and right positive.
 +  int32_t stick_left_x = 0;
 +  int32_t stick_left_y = 0;
@@ -5683,6 +6043,9 @@ index 0000000..243a1a6
 +  uint8_t l2 = 0;
 +  uint8_t r2 = 0;
 +};
++
++// The key of UiEntry::menu: one no keyboard sends here.
++inline constexpr ImGuiKey kMenuKey = ImGuiKey_F24;
 +
 +// In window_ps4.cpp; UI thread only.
 +void ReadUiEntry(UiEntry& output);
@@ -5749,6 +6112,7 @@ index 0000000..243a1a6
 +  for (const Button& button : kButtons) {
 +    io.AddKeyEvent(button.key, (b & button.bit) != 0);
 +  }
++  io.AddKeyEvent(kMenuKey, e.connected && e.menu);
 +  const float l2 = e.connected ? float(e.l2) / 255.0f : 0.0f;
 +  const float r2 = e.connected ? float(e.r2) / 255.0f : 0.0f;
 +  io.AddKeyAnalogEvent(ImGuiKey_GamepadL2, l2 > 0.1f, l2);
@@ -8013,18 +8377,19 @@ index 06dcabb..d315394 100644
        if (switch_driver->Setup() == X_STATUS_SUCCESS) {
 diff --git a/sdk/src/input/ps4/ps4_input_driver.cpp b/sdk/src/input/ps4/ps4_input_driver.cpp
 new file mode 100644
-index 0000000..ae7e3ce
+index 0000000..5d02e97
 --- /dev/null
 +++ b/sdk/src/input/ps4/ps4_input_driver.cpp
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,393 @@
 +/**
 + * @file        rex/input/ps4/ps4_input_driver.cpp
 + * @brief       Input driver for DualShock 4 pads on the PS4 through libScePad
 + *
 + * Slot i is the i-th signed-in user's pad; users who sign in (or out) later are picked up at the
 + * next enumeration. The DualShock 4's face buttons sit where the 360 pad's do (Cross = A,
-+ * Circle = B, Square = X, Triangle = Y), Options is START, the touch pad click BACK, L2/R2 the
-+ * analog triggers. Keystrokes (XInputGetKeystroke) follow the PC's SDL driver.
++ * Circle = B, Square = X, Triangle = Y), Options is START, the touch pad click BACK (except on
++ * the right side, the port's menu: touch_pad_click.h), L2/R2 the analog triggers. Keystrokes
++ * (XInputGetKeystroke) follow the PC's SDL driver.
 + *
 + * @license     BSD 3-Clause License
 + *              See LICENSE file in the project root for full license text.
@@ -8033,7 +8398,6 @@ index 0000000..ae7e3ce
 +#include <rex/input/ps4/ps4_input_driver.h>
 +
 +#include <algorithm>
-+#include <atomic>
 +#include <cstring>
 +#include <string>
 +#include <tuple>
@@ -8058,8 +8422,6 @@ index 0000000..ae7e3ce
 +// back never reuses an id.
 +constexpr uint64_t kDeviceIdTag = 0x503400;  // "P4"
 +
-+std::atomic<bool> g_menu_combo{false};
-+
 +struct ButtonMap {
 +  uint32_t ds4;
 +  uint16_t xinput;
@@ -8069,7 +8431,6 @@ index 0000000..ae7e3ce
 +    {ORBIS_PAD_BUTTON_CIRCLE, X_INPUT_GAMEPAD_B},
 +    {ORBIS_PAD_BUTTON_SQUARE, X_INPUT_GAMEPAD_X},
 +    {ORBIS_PAD_BUTTON_TRIANGLE, X_INPUT_GAMEPAD_Y},
-+    {ORBIS_PAD_BUTTON_TOUCH_PAD, X_INPUT_GAMEPAD_BACK},
 +    {ORBIS_PAD_BUTTON_OPTIONS, X_INPUT_GAMEPAD_START},
 +    {ORBIS_PAD_BUTTON_L3, X_INPUT_GAMEPAD_LEFT_THUMB},
 +    {ORBIS_PAD_BUTTON_R3, X_INPUT_GAMEPAD_RIGHT_THUMB},
@@ -8195,8 +8556,6 @@ index 0000000..ae7e3ce
 +  return X_STATUS_SUCCESS;
 +}
 +
-+bool PS4InputDriver::TakeMenuCombo() { return g_menu_combo.exchange(false); }
-+
 +// Slot i follows the i-th signed-in user; a slot whose user changed gets its pad reopened.
 +void PS4InputDriver::RefreshUsers() {
 +  OrbisUserServiceLoginUserIdList list;
@@ -8245,6 +8604,8 @@ index 0000000..ae7e3ce
 +  for (const ButtonMap& m : kButtons) {
 +    if (d.buttons & m.ds4) buttons |= m.xinput;
 +  }
++  slot.touch_click.Update(d);
++  if (slot.touch_click.back()) buttons |= X_INPUT_GAMEPAD_BACK;
 +  pad.buttons = buttons;
 +  pad.left_trigger = d.analogButtons.l2;
 +  pad.right_trigger = d.analogButtons.r2;
@@ -8256,11 +8617,6 @@ index 0000000..ae7e3ce
 +    slot.state.gamepad = pad;
 +    slot.state_changed = true;
 +  }
-+
-+  constexpr uint32_t kCombo = ORBIS_PAD_BUTTON_L3 | ORBIS_PAD_BUTTON_R3;
-+  const bool combo = (d.buttons & kCombo) == kCombo;
-+  if (combo && !slot.combo_held) g_menu_combo = true;
-+  slot.combo_held = combo;
 +}
 +
 +PS4InputDriver::Slot* PS4InputDriver::FindSlot(DeviceId id) {
@@ -8972,7 +9328,7 @@ index c5b4842..a40936b 100644
    // The vendored RenderDoc app API header doesn't expose a macOS path.
    // Keep RenderDoc optional and simply report "not connected" on this platform.
 diff --git a/sdk/src/ui/rex_app.cpp b/sdk/src/ui/rex_app.cpp
-index 68281e2..830468e 100644
+index 68281e2..bbb7eec 100644
 --- a/sdk/src/ui/rex_app.cpp
 +++ b/sdk/src/ui/rex_app.cpp
 @@ -28,7 +28,10 @@
@@ -8992,7 +9348,7 @@ index 68281e2..830468e 100644
      if (input_sys) {
        input_sys->SetActiveCallback([this]() {
 +#if REX_PLATFORM_PS4
-+        // The menus and the game share the DualShock 4, and an app's own windows count too (MGR's L3+R3 menu):
++        // The menus and the game share the DualShock 4, and an app's own windows count too (MGR's quick menu):
 +        // while one has navigation focus, the buttons belong to it.
 +        return rex::ui::ps4::GameReceivesGamepad(imgui_drawer_->GetIO());
 +#else
@@ -9020,10 +9376,10 @@ index 68281e2..830468e 100644
    config_.audio_factory = REX_AUDIO_BACKEND(rex::audio::sdl::SDLAudioSystem);
 diff --git a/sdk/src/ui/window_ps4.cpp b/sdk/src/ui/window_ps4.cpp
 new file mode 100644
-index 0000000..fa7e211
+index 0000000..ccc1cd2
 --- /dev/null
 +++ b/sdk/src/ui/window_ps4.cpp
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,149 @@
 +/**
 + * @file        rex/ui/window_ps4.cpp
 + * @brief       The window on the PS4: the whole VideoOut screen, always in focus
@@ -9039,6 +9395,7 @@ index 0000000..fa7e211
 +#include <orbis/Pad.h>
 +#include <orbis/UserService.h>
 +
++#include <rex/input/ps4/touch_pad_click.h>
 +#include <rex/logging.h>
 +#include <rex/ui/ps4_imgui_input.h>
 +#include <rex/ui/surface_ps4.h>
@@ -9076,7 +9433,10 @@ index 0000000..fa7e211
 +  OrbisPadData d{};
 +  if (scePadReadState(handle, &d) != 0 || !d.connected) return;
 +  output.connected = true;
-+  output.buttons = d.buttons;
++  static rex::input::ps4::TouchPadClick touch_click;
++  touch_click.Update(d);
++  output.menu = touch_click.menu();
++  output.buttons = output.menu ? d.buttons & ~kButtonTouchPad : d.buttons;
 +  output.stick_left_x = Axis(d.leftStick.x, false);
 +  output.stick_left_y = Axis(d.leftStick.y, true);
 +  output.stick_right_x = Axis(d.rightStick.x, false);
