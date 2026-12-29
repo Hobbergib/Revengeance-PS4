@@ -45,11 +45,11 @@ and `tests/run_mgr_ps4_quick_menu_test.sh` to `tests/test_mgr_ps4_pad.cpp` and `
 developer setting is on. Settings: `mgr_frame_counter` (0 to 2, now **0** by default), `mgr_profile_button` (bool, false:
 the touch pad held for 0.4 s records an 8 s CPU profile).
 
-- [ ] Tests: by default `CreateDevOverlay` returns null; with every button pressed in turn, the touch pad included, the
+- [x] Tests: by default `CreateDevOverlay` returns null; with every button pressed in turn, the touch pad included, the
   game sees only its own; with `mgr_frame_counter = 1` a counter is drawn and the game still gets every button (it never
   takes the focus); with `mgr_profile_button` the held touch pad starts one profile, a tap none. The L3+R3 and OPTIONS
   tests stay. Run: they fail.
-- [ ] Remove the menu, its focus handling and its saving. Run: 0 failed.
+- [x] Remove the menu, its focus handling and its saving. Run: 0 failed.
 
 ### Task 2: Late frames in the log
 
@@ -59,9 +59,9 @@ the touch pad held for 0.4 s records an 8 s CPU profile).
 **Interfaces:** `class FramePace { void Add(double ms); struct Report { int frames, late, missed_two; double average_ms, worst_ms; }; Report Take(); }`.
 Late: longer than 17.5 ms (one refresh at 59.94 Hz and 0.8 ms of jitter); `missed_two`: longer than 34.2 ms.
 
-- [ ] Test: 598 frames of 16.68 ms, one of 33.4 and one of 50 give `frames 600, late 2, missed_two 1, worst 50`; `Take`
+- [x] Test: 598 frames of 16.68 ms, one of 33.4 and one of 50 give `frames 600, late 2, missed_two 1, worst 50`; `Take`
   starts over; no frames give zeros, not a division by zero. Run: fails to compile.
-- [ ] Implement; `OnGameFrame` logs it every 10 s: `[pace] 10.0 s at 1080p: 600 frames (60.0 fps), 2 late, 1 by two
+- [x] Implement; `OnGameFrame` logs it every 10 s: `[pace] 10.0 s at 1080p: 600 frames (60.0 fps), 2 late, 1 by two
   refreshes or more, longest 50.0 ms; game 14.2 ms, render thread 15.0 ms, GPU 9.1 ms`. Run: passes.
 
 ### Task 3: Files of a folder in place of the game's
@@ -73,11 +73,11 @@ Late: longer than 17.5 ms (one refresh at 59.94 Hz and 0.8 ms of jitter); `misse
 **Interfaces:** `size_t HostPathDevice::ApplyOverlay(const std::filesystem::path& folder)`: how many files it replaced. Call
 it after `Initialize()`, on read-only devices only. Setting `vfs_overlay` (string, empty = off).
 
-- [ ] Tests, on a real `HostPathDevice` with a temporary folder: a file in the overlay is read instead, with its own size,
+- [x] Tests, on a real `HostPathDevice` with a temporary folder: a file in the overlay is read instead, with its own size,
   also after `update()`; other capitals still match; a file the game doesn't have is not added; a missing folder replaces
   nothing; the saved folder index (`host_path_index.cpp`) still lists the game's own file, so removing the overlay brings
   it back. Run: fails to compile.
-- [ ] Implement. Log each file with its size and each one that matches nothing. Run: passes.
+- [x] Implement. Log each file with its size and each one that matches nothing. Run: passes.
 
 ### Task 4: Changed parts of a game file
 
@@ -96,11 +96,11 @@ past the original's end cover it without a gap.
   reads like the patched file, refuses writes.
 - `size_t HostPathDevice::ApplyPatches(const std::filesystem::path& folder)`; setting `vfs_patches` (string, empty = off).
 
-- [ ] Tests: 2,000 random reads of a random patched file equal the same reads of the expected bytes, with reads across
+- [x] Tests: 2,000 random reads of a random patched file equal the same reads of the expected bytes, with reads across
   both ends of a range and past the old and the new end; wrong size, wrong checksum, wrong magic, cut file, overlapping
   ranges and a range outside each give an error and leave the original; through the device, the game's file has the new
   size and content, also through the read-ahead window and after `update()`. Run: fails to compile.
-- [ ] Implement in `HostPathEntry::Open` (wrap the handle), so the caches above it need no change. Run: passes.
+- [x] Implement in `HostPathEntry::Open` (wrap the handle), so the caches above it need no change. Run: passes.
 
 ### Task 5: The PC tool for the icons
 
@@ -115,21 +115,21 @@ modify `scripts/dumps/compare_ui.py` (split where the Xbox 360 keeps each block 
 - `ps3_icons.dat_replace(archive, {name: bytes}) -> bytes`; `ps3_icons.wtb_with_ps3(xbox_wtb, ps3_wtb) -> bytes`
 - `python3 ps3_icons.py --xbox GAME --ps3 PS3 --out FOLDER` writes `FOLDER/media/data000.cpk.rxpatch`.
 
-- [ ] Tests with made-up archives: the patched `.cpk` read back with `collect_ui.read_toc` has the new files and every
+- [x] Tests with made-up archives: the patched `.cpk` read back with `collect_ui.read_toc` has the new files and every
   other file unchanged; plain and masked index; a new texture read back with `compare_ui.wtb_textures(…, "xbox")` equals
   the PS3's blocks, also when its size changed; `.uid`/`.uvd` that got longer; a language missing on the PS3 is named and
   left out; nothing to change is an error; dumps swapped is an error. Run: fails.
-- [ ] Implement. Before it writes, the tool applies its own patch in memory to the index and reads every new file back.
-- [ ] With the user's menu files (not in the repository): all 42 archives, every picture equal to the PS3's, and
+- [x] Implement. Before it writes, the tool applies its own patch in memory to the index and reads every new file back.
+- [x] With the user's menu files (not in the repository): all 42 archives, every picture equal to the PS3's, and
   `test_ps3_icons.py` with the C++ of task 4: the same file read by both.
 
 ### Task 6: Package and LTO
 
 **Files:** `scripts/build-mgr.sh`, `SRC/app/CMakeLists.txt`.
 
-- [ ] `pkg` copies `~/mgr-build/patches` (`MGR_PATCHES`) to `patches/` in the package when it is there, and says which it is.
+- [x] `pkg` copies `~/mgr-build/patches` (`MGR_PATCHES`) to `patches/` in the package when it is there, and says which it is.
   Check: the built test package lists `patches/media/data000.cpk.rxpatch`.
-- [ ] `MGR_LTO=1`: CMake option `MGR_PS4_LTO` (thin LTO for `sa2`, `sa2_recomp` and `mgr_renut_gpu`, linked by
+- [x] `MGR_LTO=1`: CMake option `MGR_PS4_LTO` (thin LTO for `sa2`, `sa2_recomp` and `mgr_renut_gpu`, linked by
   `ld.lld-21`), build folder `build-app-lto`, package `MGR-vXX.YY-lto.pkg`. Off by default until a PS4 has run it. Check:
   both variants build here with stand-in game code and pass `create-fself`.
 
@@ -137,8 +137,8 @@ modify `scripts/dumps/compare_ui.py` (split where the Xbox 360 keeps each block 
 
 **Files:** `README.md`, `docs/DEVELOPMENT.md`, `docs/AGENT-BUILD.md`, `patches/mgr-ps4.patch`, the design's status.
 
-- [ ] README: no menu, settings in `mgr.toml`, how to make the icons and the movie folder. DEVELOPMENT.md: both file
+- [x] README: no menu, settings in `mgr.toml`, how to make the icons and the movie folder. DEVELOPMENT.md: both file
   features (for other ports), `[pace]`, LTO. AGENT-BUILD.md: make the patch, build both packages, send movies to
   `/data/MGR/overlay`, the measuring round (720p and 1080p, both packages, same fight), what to report.
-- [ ] All tests, a full build with stand-in game code from the regenerated patch on a fresh upstream checkout, one review
+- [x] All tests, a full build with stand-in game code from the regenerated patch on a fresh upstream checkout, one review
   of the whole branch, push.
