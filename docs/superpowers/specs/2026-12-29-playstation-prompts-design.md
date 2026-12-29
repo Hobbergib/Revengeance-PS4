@@ -17,8 +17,9 @@ with sound, and switching both off gives the original game back.
 ## What we know
 
 **From your dumps (`scripts/dumps/`):** 40 movies are in both versions. All 40 have the same length, frame rate, video
-format and sound layout. They differ only in the picture: 1280x720 on the PS3, 1024x576 on the Xbox 360, at about three
-times the bit rate, and they look better.
+format and sound layout. 39 differ only in the picture: 1280x720 on the PS3, 1024x576 on the Xbox 360, at about three
+times the bit rate, and they look better. They take 18 GB instead of 5 GB. The last one, the title screen's logo, has
+another shape on the PS3 and is no larger: it stays the Xbox 360's.
 
 **From [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5)**, a PS5 port of the same Xbox 360 game (GPL-3.0, as this
 port). It is built from another version of the program, so its addresses don't fit ours:
@@ -35,7 +36,8 @@ port). It is built from another version of the program, so its addresses don't f
 - 26 icons and the controller have another size on the PS3: L2 is 53x30, LT is 45x30. Put in the Xbox 360's places they
   would be squeezed, so the PS3's picture needs the PS3's `.uvd` with it.
 - The controller screens (`ui_core`, `ui_option`, `ui_manual`) also have one layout file each (`.uid`) that differs.
-  All other layouts and nearly all texts are the same in both.
+  All other layouts and nearly all texts are the same in both. Each of the three has the same pictures and texts on
+  both consoles, in other places. The parts have numbers, and those are the same too.
 - The PS3's `ui_core` textures take as many bytes as the Xbox 360's, `ui_manual`'s take fewer.
 - The HUD's "RT" sign (Ninja Run) has no counterpart on the PS3, and no layout file uses it.
 
@@ -105,7 +107,8 @@ yet. The port can see when one runs. A separate piece of work, after icons and m
 
 ## Risks
 
-- The Xbox 360's program has never read the PS3's `.uid` files. The formats look the same, but only the PS4 shows it.
+- The Xbox 360's program has never read the PS3's `.uid` files. The format and the numbers in them are the same, but
+  only the PS4 shows it. If one goes wrong, its Xbox 360 layout can stay, with its parts moved to the PS3's places.
 - Nobody has confirmed on a console that v00.09 plays movies to the end. The first test starts with the Xbox 360's.
 - 1280x720 at three times the bit rate is more work for the PS4's CPU. The first test shows whether it keeps up.
 

@@ -82,12 +82,14 @@ def main():
         write(xbox, {"default.xex": b"XEX2", "media/data000.cpk": cpk([("ui/a.dat", b"a")]),
                      "media/movie/ev0000.usm": usm(**small), "media/movie/ev0010.usm": usm(**small),
                      "media/movie/ev0020.usm": usm(**small), "media/movie/ev0099.usm": usm(**small),
-                     "media/movie_ui/title.usm": usm(**small)})
+                     "media/movie_ui/title.usm": usm(**small),
+                     "media/movie_ui/logo.usm": usm(size=300000, width=1024, height=360)})
         packed = usm(size=700000)
         write(ps3, {"PS3_GAME/PARAM.SFO": b"\0PSF", "PS3_GAME/USRDIR/movie/EV0000.usm": usm(size=900000),
                     "PS3_GAME/USRDIR/movie/ev0010.usm": usm(size=900000, frames=301),
                     "PS3_GAME/USRDIR/data001.cpk": cpk([("movie/ev0020.usm", packed), ("snd/a.bin", b"a")]),
-                    "PS3_GAME/USRDIR/movie_ui/title.usm": usm(size=800000)})
+                    "PS3_GAME/USRDIR/movie_ui/title.usm": usm(size=800000),
+                    "PS3_GAME/USRDIR/movie_ui/logo.usm": usm(size=800000, width=1024, height=320)})
         before = digest(t)
         dumps = ("--xbox", xbox, "--ps3", ps3)
 
@@ -98,11 +100,12 @@ def main():
         assert content(out, "media/movie/ev0020.usm") == packed  # it was inside an archive
         assert content(out, "default.xex") == b"XEX2"
         assert "3 movies" in said and "ev0010" in said and "301 frames" in said and "ev0099" in said, said
+        assert "logo" in said and "1024x360" in said and "1024x320" in said, said  # it would look stretched
         assert {p: h for p, h in digest(t).items() if not p.startswith(out)} == before
 
         # The uploader sends those movies and nothing else, and brings the Xbox 360's back from the game folder.
         Console.files = {}
-        assert len(upload(xbox)) == 7
+        assert len(upload(xbox)) == 8
         assert upload(out) == ["ev0000.usm", "ev0020.usm", "title.usm"]
         assert upload(xbox) == ["ev0000.usm", "ev0020.usm", "title.usm"]
         assert Console.files["/data/MGR/game_root/media/movie/ev0000.usm"] == usm(**small)
@@ -112,6 +115,7 @@ def main():
         assert [n for n in made(out) if n != ps3_movies.MARK] == ["default.xex", "media/movie/ev0000.usm"]
         assert "title" in refused(*dumps, "--out", out, "--only", "ev9999")  # says which there are
         assert "ev0010" in refused(*dumps, "--out", out, "--only", "ev0010")
+        assert "shape" in refused(*dumps, "--out", out, "--only", "logo")
         assert made(out) == sorted(["default.xex", "media/movie/ev0000.usm", ps3_movies.MARK])  # still there
 
         # Never into a dump, nor into a folder that holds something else.

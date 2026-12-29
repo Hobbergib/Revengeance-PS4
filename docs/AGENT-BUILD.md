@@ -65,12 +65,26 @@ whole game. Run it in the background and do steps 4 and 5 meanwhile.
 
 ### 4. Prepare one PS3 movie
 
-Take the movie that plays first in a new game: probably `ev0000`, check a few frames of it. If `movie_ui/` has one for
-the title screen, take that too: it shows at once whether PS3 movies play.
+Take the movie that plays first in a new game: probably `ev0000`, check a few frames of it. The title screen's logo
+keeps the Xbox 360's movie: the PS3's has another shape (1024x320, not 1024x360) and is no larger, so the tool refuses
+it.
 
 ```bash
 python3 scripts/dumps/ps3_movies.py --xbox ~/mgr-build/game --ps3 "$PS3" --out ~/mgr-build/ps3-movies --only ev0000
 ```
+
+Then see whether that movie is whole. The first command counts its pictures: `nb_frames` is what the movie says it has,
+`nb_read_packets` what is in the file. The second plays it through and shows any damage:
+
+```bash
+M=~/mgr-build/ps3-movies/media/movie/ev0000.usm
+ffprobe -v error -count_packets -select_streams v:0 -show_entries stream=nb_frames,nb_read_packets "$M"
+ffmpeg -nostdin -v error -i "$M" -map 0:v -f null -
+```
+
+"Error during demuxing: Invalid data found" means that ffmpeg came to a place where no next piece of the movie starts.
+With the same count twice, that place is after the last picture and harmless. With two different counts, or messages
+about damaged pictures, don't send the movie to the PS4: do the same with the Xbox 360's `ev0000` and report both.
 
 ### 5. Find the movie code
 
@@ -94,7 +108,7 @@ Write `~/mgr-work/report2.md` and show it to the owner as text they can copy, at
 - the PC: Linux version, CPU threads, RAM, free disk space;
 - what worked, what didn't, and every change you made to the scripts;
 - the three addresses from step 5;
-- the package's size, and the movies you prepared;
+- the package's size, the movie you prepared and its two counts;
 - what you saw and what you only suspect.
 
 Then offer the owner the test below.

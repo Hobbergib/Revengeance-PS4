@@ -125,9 +125,10 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
 The results hold game data or its file names: keep them out of git.
 
 **Movies**, compared on one pair of dumps: 40 are in both versions, with the same length, frame rate, video format and
-sound layout. The PS3's are 1280x720 at about three times the bit rate, the Xbox 360's 1024x576. Whether this port plays
-the PS3's on a console is **not tested yet**. mgr-ps5 plays 1920x1080 ones in the same game: it adds memory from the
-system heap when the movie object's own heap is too small, because the game otherwise skips the movie.
+sound layout. The PS3's are 1280x720 at about three times the bit rate, the Xbox 360's 1024x576. Only the title screen's
+logo has another shape (1024x320, not 1024x360) and is no larger, so `ps3_movies.py` leaves it out. Whether this port
+plays the PS3's on a console is **not tested yet**. mgr-ps5 plays 1920x1080 ones in the same game: it adds memory from
+the system heap when the movie object's own heap is too small, because the game otherwise skips the movie.
 
 **Button icons:** all in one DXT5 texture, `ui_core.dtt`'s `core.wtb`, texture 1: 128x1024 on the Xbox 360, 512x512 on
 the PS3, with the same 78 names in the same order in `ui_core.dat`'s `core.uvd`. 26 icons and the controller differ in
@@ -135,6 +136,13 @@ size. A `.uvd` is big-endian on both: a 16-byte header (the texture and icon cou
 textures), then 96 bytes an icon: the name (64), its hash, the texture's id, and as floats x, y, width, height,
 1/texture width and 1/texture height. `ui_option` and `ui_manual` have the controller pictures, and each of the three
 has one `.uid` that differs.
+
+A `.uid` is a screen's layout, big-endian on both: four counts and their four offsets, then 1/60 as a float; 432 bytes a
+part (a group, picture or text: x and y first, its parent's index in word 17, its kind in word 100, its own data's
+offset in word 104); pairs of a number and the part it stands for; 64-byte groups of such numbers; a last list. The
+PS3's three controller screens have up to three parts fewer, in other places, but the same numbers in the same order,
+so they should fit the Xbox 360's program. An icon's size comes from the `.uvd`, not from here: the Xbox 360's
+`core0005.uid` has the PS3's size for the controller.
 
 The texture containers' layout comes from Kerilk's [noesis_bayonetta_pc](https://github.com/Kerilk/noesis_bayonetta_pc)
 (MIT) and [bayonetta_tools](https://github.com/Kerilk/bayonetta_tools) (BSD-2-Clause), the facts about icons and movies

@@ -6,8 +6,8 @@
 
 Give it your own two EXTRACTED game folders; it changes nothing in them. The --out folder gets the PS3's movies under
 the Xbox 360's names, and the uploader puts them in the place of the Xbox 360's on the console. Only movies with the
-same length, frame rate, video format and sound are taken. "--only ev0000" takes a single one, to try it first. To get
-the Xbox 360's movies back, upload ~/mgr-build/game again.
+same length, frame rate, video format, sound and shape of the picture are taken. "--only ev0000" takes a single one, to
+try it first. To get the Xbox 360's movies back, upload ~/mgr-build/game again.
 
 In the --out folder the movies are links to your PS3 folder where the system allows it, and take no space. They are the
 game's: use them on your own console, don't publish them. Needs Python 3.8 or newer, nothing else.
@@ -52,7 +52,10 @@ def choose(xbox, ps3):
         if movie not in ps3:
             left[movie] = "the PS3 version doesn't have it"
             continue
-        other = [d for d in movie_differences(old["settings"], ps3[movie]["settings"]) if not d.startswith("picture:")]
+        a, b = old["settings"], ps3[movie]["settings"]
+        other = [d for d in movie_differences(a, b) if not d.startswith("picture:")]
+        if a["width"] * b["height"] != b["width"] * a["height"]:  # the title's logo: the game could stretch it
+            other.append(f"another shape: {a['width']}x{a['height']} / {b['width']}x{b['height']}")
         if other:
             left[movie] = "; ".join(other)
         elif old["packed"]:
