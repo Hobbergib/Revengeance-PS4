@@ -5,7 +5,8 @@ This goes on where `scripts/dumps/AGENT.md` ended. The extracted Xbox 360 game i
 1. A package with the PS3's button pictures and without a menu, in two versions: the normal one and one with LTO, which
    may be faster.
 2. The PS3's movies in a folder of their own on the PS4.
-3. Frame rate measurements. The goal is a locked 60 at a fixed 720p, and at 1080p if the PS4 can hold it there.
+3. A first try of the port on the PC, without the PS4.
+4. Frame rate measurements. The goal is a locked 60 at a fixed 720p, and at 1080p if the PS4 can hold it there.
 
 If you built `MGR-v00.10.pkg` with an earlier version of these steps, start again at step 1: what is built already is
 used again, and step 4 says what to leave out. Don't send that package to the PS4: it has the old menu and the Xbox
@@ -37,8 +38,8 @@ python3 "$REPO/scripts/dumps/test_ps3_movies.py"
 ### 2. Set up the build
 
 This needs Ubuntu 24.04, or WSL 2 with it. On any other Linux, use the container in the README ("On a Linux that isn't
-Ubuntu 24.04") for this step and step 4, and only for them. It asks for a terminal: start it with `-d` and
-`sleep infinity` instead of `-it`, and use `docker exec`.
+Ubuntu 24.04") for this step and step 4, and only for them: step 6 needs the desktop. It asks for a terminal: start it
+with `-d` and `sleep infinity` instead of `-it`, and use `docker exec`.
 
 Tell the owner what it installs: clang 21, build tools and PacBrew's PS4 toolchain. If `sudo` asks for a password, let
 the owner type the first command.
@@ -83,15 +84,22 @@ MGR_VERSION=00.11 bash scripts/build-mgr.sh pkg
 It is `out/MGR-v00.11.pkg`, and `pkg` must say "with the PS3 icons". The logs are in `~/mgr-build/logs`. The first `app`
 compiles the whole game and takes long: run it in the background. After an earlier build it compiles only what changed.
 
-Then the one with LTO, in the background. It always compiles the whole game once more, in a folder of its own:
+Then the PC version for step 6, in the background. It is the same port as a Linux program, and compiles the whole game
+once more, in a folder of its own:
+
+```bash
+bash scripts/build-mgr.sh pc
+```
+
+Last the package with LTO, also in the background and also the whole game again. Start it when the PC version is ready:
 
 ```bash
 MGR_LTO=1 bash scripts/build-mgr.sh app
 MGR_LTO=1 MGR_VERSION=00.11 bash scripts/build-mgr.sh pkg
 ```
 
-It is `out/MGR-v00.11-lto.pkg`. **Don't wait for it:** go on with step 5, step 6 and part A of the PS4 test. If it
-fails, for example for lack of memory, report it and go on with the normal package.
+It is `out/MGR-v00.11-lto.pkg`. **Don't wait for it:** go on with the next steps and part A of the PS4 test. If it or
+the PC version fails, for example for lack of memory, report it and go on with the normal package.
 
 ### 5. Prepare the PS3 movies
 
@@ -114,7 +122,30 @@ ffmpeg -nostdin -v error -i "$M" -map 0:v:0 -f null -
 The same count twice and no message: it is whole. With two different counts, or messages about damaged pictures, don't
 send the movie to the PS4: do the same with the Xbox 360's `ev0000` and report both.
 
-### 6. Report to the owner
+### 6. Try it on the PC, together with the owner
+
+This shows whether the port starts, which buttons it draws and whether the PS3's movies play. It says **nothing about
+the PS4's speed or memory**: the PC has another graphics driver, more memory and another processor. Nobody has started
+the port on Linux with the real game yet, so a failure here may be the PC version's own and not the PS4's.
+
+Start it on the desktop, outside the container, when the owner is there:
+
+```bash
+bash scripts/run-pc.sh
+```
+
+A window opens, and the log is `~/mgr-build/pc/run.log`. The keys are at the top of the script; a controller works too.
+The owner starts a new game and checks:
+
+- Does it reach the title screen, the menus and the first fight?
+- Are the buttons PlayStation's, and is every label in its place on the controller screen in the options?
+- Does the first movie play to its end? The log must say `[overlay]` with the number of the PS3's movies.
+
+If a movie stops the game, start it with `--vfs_overlay=none` for the Xbox 360's movies, and with `--vfs_patches=none`
+for the Xbox's buttons if a menu does. That tells which of the two it is. If it doesn't start at all, report the last 30
+lines of the log and go on: the package doesn't depend on it.
+
+### 7. Report to the owner
 
 Write `~/mgr-work/report3.md` and show it to the owner as text they can copy, at most 60 lines:
 
@@ -122,6 +153,7 @@ Write `~/mgr-work/report3.md` and show it to the owner as text they can copy, at
 - what worked, what didn't, and every change you made to the scripts;
 - what `ps3_icons.py` said, if it wasn't what step 3 expects;
 - the packages' sizes, how many movies are ready, and `ev0000`'s two counts;
+- step 6: how far the PC version got, the answers, and the `[patch]`, `[overlay]`, `[movie]` and error lines of its log;
 - what you saw and what you only suspect.
 
 Then offer the owner the test below.

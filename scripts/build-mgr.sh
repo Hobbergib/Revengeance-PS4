@@ -6,6 +6,7 @@
 #   scripts/build-mgr.sh shaders      the game's shaders from your media/data000.cpk (SPIR-V cache)
 #   scripts/build-mgr.sh app          the eboot (game code + SDK + Renut/plume Vulkan + RADV)
 #   scripts/build-mgr.sh pkg          out/MGR-vXX.YY.pkg (MGR_VERSION=XX.YY), with the PS3 icons if you made them
+#   scripts/build-mgr.sh pc           the same port as a Linux program, to try it without a PS4 (scripts/run-pc.sh)
 #
 # MGR_LTO=1 for app and pkg: the game's code and the renderer optimized as one program (LTO), in a build folder and a
 # package (MGR-vXX.YY-lto.pkg) of their own.
@@ -18,6 +19,7 @@
 #   ~/mgr-build/build-sdk         the CMake build of the SDK for the PS4
 #   ~/mgr-build/build-host        the host build of the SDK (code generator)
 #   ~/mgr-build/build-xenos       XenosRecomp (host)
+#   ~/mgr-build/build-pc          the Linux program (sa2, librexruntime.so)
 #   ~/mgr-build/patches           changed parts of the game's files, for the package (or MGR_PATCHES=<folder>): the PS3
 #                                 icons of scripts/dumps/ps3_icons.py (game data: never distribute)
 #   ~/mgr-build/shaders           the shader containers and the SPIR-V cache (game data: never distribute)
@@ -56,6 +58,14 @@ done
 HOST_DEPS="$MGR/host-deps/root"
 host_env() {
     export PKG_CONFIG_PATH="$HOST_DEPS/usr/lib/x86_64-linux-gnu/pkgconfig:$HOST_DEPS/usr/share/pkgconfig"
+}
+
+# JOBS: each chunk of the generated game code takes ~1.5 GB of RAM to compile.
+game_jobs() {
+    local mem_mb=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1024 ))
+    JOBS=$(( mem_mb / 1500 ))
+    if [ "$JOBS" -lt 1 ]; then JOBS=1; fi
+    if [ "$JOBS" -gt "$(nproc)" ]; then JOBS=$(nproc); fi
 }
 
 case "${1:-sdk}" in
@@ -156,9 +166,7 @@ app)
     CACHE="$MGR/shaders/renut_gpu/shader_cache.cpp"
     [ -f "$CACHE" ] || { echo "run '$0 shaders' first" >&2; exit 1; }
     B="$APP_BUILD"
-    # Each generated chunk takes ~1.5 GB of RAM to compile.
-    mem_mb=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1024 ))
-    JOBS=$(( mem_mb / 1500 )); [ "$JOBS" -lt 1 ] && JOBS=1; [ "$JOBS" -gt "$(nproc)" ] && JOBS=$(nproc)
+    game_jobs
     echo "== configure (LTO $LTO)"
     ps4_cmake -S "$SRC/app" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PROJECT_sa2_INCLUDE="$PS4_KIT/ps4-kit.cmake" -DPS4_KIT_NETFS=OFF \
@@ -171,6 +179,29 @@ app)
     ninja -C "$B" -k 0 -j"$JOBS" ${MGR_TARGETS:-sa2_eboot} > "$MGR/logs/build-app.log" 2>&1 \
         || { grep -E "error:|FAILED|undefined symbol|missing module" "$MGR/logs/build-app.log" | head -80; exit 1; }
     echo "app built"
+    ;;
+pc)
+    # Upstream's PC reference build (app/CMakePresets.json, win-pc), on Linux: the same generated code, shaders and
+    # renderer, with the PC's own Vulkan driver, SDL3's window, sound and controllers. It says nothing about the PS4's
+    # speed, memory or driver.
+    [ -f "$SRC/app/generated/default/sources.cmake" ] || { echo "run '$0 codegen' first" >&2; exit 1; }
+    CACHE="$MGR/shaders/renut_gpu/shader_cache.cpp"
+    [ -f "$CACHE" ] || { echo "run '$0 shaders' first" >&2; exit 1; }
+    B="$MGR/build-pc"
+    game_jobs
+    echo "== configure"
+    cmake -S "$SRC/app" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21 \
+        -DCMAKE_C_FLAGS=-march=x86-64-v2 -DCMAKE_CXX_FLAGS=-march=x86-64-v2 \
+        -DREXSDK_DIR="$SRC/sdk" -DREXGLUE_OUTPUT_DIR="$B" -DREXGLUE_BUILD_HOST_TOOLS=OFF -DREXGLUE_USE_VULKAN=ON \
+        -DREXGLUE_ENABLE_TRACY=OFF -DREXGLUE_BUILD_TESTS=OFF -DMGR_RENUT_RENDERER=ON -DMGR_NATIVE_RENDERER=OFF \
+        -DBANJO_RENUT_SHADER_CACHE_CPP="$CACHE" -DRENUT_SHADER_DUMP_DIR="$MGR/shaders/containers" \
+        -DRENUT_ASSETS_DIR="$GAME" \
+        > "$MGR/logs/configure-pc.log" 2>&1 || { tail -40 "$MGR/logs/configure-pc.log"; exit 1; }
+    echo "== build (sa2, -j$JOBS)"
+    ninja -C "$B" -k 0 -j"$JOBS" sa2 > "$MGR/logs/build-pc.log" 2>&1 \
+        || { grep -E "error:|FAILED|undefined reference|undefined symbol" "$MGR/logs/build-pc.log" | head -80; exit 1; }
+    echo "PC version built: start it with scripts/run-pc.sh"
     ;;
 pkg)
     # out/MGR-vXX.YY.pkg (MGR_VERSION=00.01). The game itself is not in it: copy your extracted disc to the

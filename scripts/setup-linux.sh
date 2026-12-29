@@ -27,6 +27,9 @@ packages() {
     apt-get install -y --no-install-recommends clang-21 lld-21 llvm-21 cmake ninja-build git rsync xz-utils python3 \
         python3-pil python3-venv pkg-config libwayland-dev libx11-xcb-dev libxau-dev libxcb1-dev libxdmcp-dev \
         glslang-tools bison flex pacman-package-manager
+    # The PC version's window and sound (build-mgr.sh pc).
+    apt-get install -y --no-install-recommends libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+        libxfixes-dev libxtst-dev libxkbcommon-dev libasound2-dev libpulse-dev
     # PacBrew's repository, as its README sets it up.
     grep -q '^\[pacbrew\]' /etc/pacman.conf || printf '\n[pacbrew]\nSigLevel = Optional TrustAll\nServer = %s\n' \
         https://pacman.mydedibox.fr/pacbrew/packages/ >> /etc/pacman.conf
@@ -77,7 +80,7 @@ sources() {
         fi
         git apply --whitespace=nowarn "$patch"
         cp "$patch" "$applied"
-        # What is the same in both patches keeps its date: the next build compiles only what changed, not the whole game.
+        # What is the same in both patches keeps its date: the next build compiles only what changed.
         (cd "$old" && find . -type f) | while read -r f; do
             ! cmp -s "$old/$f" "$f" || touch -r "$old/$f" "$f"
         done

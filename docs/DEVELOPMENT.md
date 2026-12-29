@@ -23,6 +23,7 @@ learned on the way. For building and installing, see the [README](../README.md#g
 | `~/mgr-build/src/dxc-bin` | renderbag/dxc-bin `737ac9f`: XenosRecomp's DXC |
 | `~/mgr-build/game` | your extracted disc (`default.xex` + `media/`) |
 | `~/mgr-build/build-sdk`, `build-host`, `build-xenos`, `build-app` | the SDK for the PS4 alone (`sdk` step), the host code generator, XenosRecomp, the eboot |
+| `~/mgr-build/build-pc` | the PC version (`pc` step) |
 | `~/mgr-build/shaders` | the shader containers, the SPIR-V cache and the shaders captured on the console (game data: never distribute) |
 | `~/mgr-build/oelf/vXX.YY.elf` | the unstripped ELF of each package, for symbolizing crash logs and profiles |
 
@@ -186,6 +187,18 @@ both stay the Xbox 360's. The new archives go uncompressed behind the end of `da
 The texture containers' layout comes from Kerilk's [noesis_bayonetta_pc](https://github.com/Kerilk/noesis_bayonetta_pc)
 (MIT) and [bayonetta_tools](https://github.com/Kerilk/bayonetta_tools) (BSD-2-Clause), the facts about icons and movies
 from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of theirs is used.
+
+## Without a PS4
+
+- **The PC version** (`build-mgr.sh pc`, then `run-pc.sh`) is upstream's PC reference build, on Linux: the same
+  generated code, shaders, renderer and changed files, with the PC's own Vulkan driver, SDL3's window and sound. It
+  shows whether the port starts, what it draws and whether the movies play. It can't show the PS4's speed, memory
+  limits, driver, pad or package. Compiled and started with stand-in game code up to loading `default.xex`; not tried
+  with the game yet.
+- **A PS4 emulator doesn't work for this port.** shadPS4 (source of 2026-12-29, `c8cca10`) looks in every shader for the
+  `OrbShdr` record that Sony's compiler adds (`SearchBinaryInfo` in `src/video_core/amdgpu/regs_shader.h`) and stops
+  with "Shader binary info not found" without it. This port's shaders come from Mesa's compiler, which doesn't write it.
+  This is from reading the source, not from a run. An emulator wouldn't show the PS4's speed either.
 
 ## Diagnostics
 
