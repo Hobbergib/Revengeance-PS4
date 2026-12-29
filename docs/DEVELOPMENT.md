@@ -1,7 +1,7 @@
 # Development notes
 
 How the PS4 port of [mgr-nx-deko](https://github.com/tuancapoo/mgr-nx-deko) is built, what it changes and what was
-learned on the way. For building and installing, see the [README](../README.md#getting-started).
+learned on the way. For building and installing, see [BUILD.md](BUILD.md).
 
 ## What upstream is
 
@@ -244,6 +244,8 @@ from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of
 
 ## History
 
+v00.01 to v00.09 are [MGR-PS4](https://github.com/iHaiDeeZ/MGR-PS4)'s. Revengeance PS4 starts after them.
+
 | Version | What |
 |---|---|
 | v00.01 | First package. Vulkan on RADV, swapchain flips, guest memory, the game's D3D device and Renut's render thread came up; then a crash in Renut's `RegisterGuestShader` reading a shader through the `0xE0000000` window: every view started at no access, while the 360 reads physical memory through any window. Views take their access since v00.02 |
@@ -255,7 +257,7 @@ from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of
 | v00.07 | The rebuilt generator, the PS4's bare macro forms, the unfused multiply-adds: heavy play 47-49 fps at 1080p (game thread 16-21 ms a frame, against 33-35 in v00.05), up to 60 elsewhere |
 | v00.08 | The `[waits]` report, the `[movie]` line on scatter reads, the PC's census counters off (an atomic add per kernel call on one shared counter) |
 | v00.09 | The clock on the TSC: the game ran too fast and the story movies stalled (below) |
-| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened ([issue 2](https://github.com/iHaiDeeZ/MGR-PS4/issues/2)); its settings are in `mgr.toml`. Back moved from the touch pad to holding OPTIONS (`libScePad` does not report Share). The PS3's button pictures and movies, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`). Tried on the PC only |
+| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. Back moved from the touch pad to holding OPTIONS (`libScePad` does not report Share). The PS3's button pictures and movies, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`). Tried on the PC only |
 
 ### The clock (v00.09)
 

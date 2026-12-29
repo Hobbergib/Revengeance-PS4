@@ -1,5 +1,9 @@
 # Credits and licences
 
+**Revengeance PS4** is a modified version of [MGR-PS4](https://github.com/iHaiDeeZ/MGR-PS4) v00.09 by iHaiDeeZ
+(GPL-3.0), changed since December 2026. That project made the PS4 port itself: the build scripts and most of the patch
+are its work. What changed since is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#history) and the commits.
+
 This repository holds build scripts, one patch (`patches/mgr-ps4.patch`) against
 [tuancapoo/mgr-nx-deko](https://github.com/tuancapoo/mgr-nx-deko) at the commit in `patches/BASE.txt`, and the PS4
 configuration of FFmpeg (`patches/ffmpeg/`). The patched files keep their own licences.
@@ -15,7 +19,7 @@ configuration of FFmpeg (`patches/ffmpeg/`). The patched files keep their own li
 | AMD FidelityFX Super Resolution 1 (`ffx_a.h`, `ffx_fsr1.h`) | added by the patch, `app/src/renut_engine/gpu/shaders/host/` | MIT (in the files) |
 | [FFmpeg](https://ffmpeg.org) (the XMA and WMA decoders) | `sdk/thirdparty/FFmpeg`, from rexglue-sdk's submodule; `patches/ffmpeg/` is the PS4 configuration | LGPL-2.1-or-later (configured without GPL parts) |
 | The SDK's other libraries (fmt, spdlog, toml++, Dear ImGui, xxHash, SIMDe, glslang, SPIRV-Tools, Vulkan Memory Allocator and the rest) | `sdk/thirdparty`, from rexglue-sdk v0.10.0 (`c94f5eb`) and its submodules | their own licences, listed in upstream's `THIRD_PARTY_NOTICES.md` |
-| ps4-kit (iHaiDeeZ): toolchain setup, runtime, Mesa RADV for the PS4, VideoOut swapchain, crash log, profiler, packaging | linked at build time, not in this repository | not published yet |
+| ps4-kit (iHaiDeeZ): toolchain setup, runtime, Mesa RADV for the PS4, VideoOut swapchain, crash log, profiler, packaging | [public](https://github.com/iHaiDeeZ/ps4-kit), got by the set-up script and linked at build time; not in this repository | no licence stated in it |
 | [Mesa](https://mesa3d.org) RADV | built by ps4-kit | MIT |
 | [OpenOrbis](https://github.com/OpenOrbis) toolchain ([PacBrew](https://github.com/PacBrew)) | build host | GPL-3.0 (tools), the C library under its own licences |
 
@@ -27,5 +31,4 @@ repository are GPL-3.0 (`LICENSE`).
 
 The game itself (code, art, sound, text) belongs to its owners. Nothing from it is in this repository or its
 releases: the build reads your `default.xex` and `media/` on your own machine. The package's icon is the cover art
-upstream ships as `app/icon_mgr.jpg` (Konami's), read from your checkout at build time. The banner of this README is
-original art drawn by `scripts/make-banner.py`.
+upstream ships as `app/icon_mgr.jpg` (Konami's), read from your checkout at build time.

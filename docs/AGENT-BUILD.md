@@ -28,7 +28,7 @@ built already is used again, and step 4 says what to leave out. Send only the ne
 ### 1. Update and test
 
 ```bash
-git -C "$REPO" switch playstation-prompts
+git -C "$REPO" switch main
 git -C "$REPO" pull
 python3 "$REPO/scripts/dumps/test_ps3_icons.py"
 python3 "$REPO/scripts/dumps/test_ps3_movies.py"
@@ -36,8 +36,8 @@ python3 "$REPO/scripts/dumps/test_ps3_movies.py"
 
 ### 2. Set up the build
 
-This needs Ubuntu 24.04, or WSL 2 with it. On any other Linux, use the container in the README ("On a Linux that isn't
-Ubuntu 24.04") for this step and step 4, and only for them: step 6 needs the desktop. It asks for a terminal: start it
+This needs Ubuntu 24.04, or WSL 2 with it. On any other Linux, use the container in `docs/BUILD.md` ("On a Linux that
+isn't Ubuntu 24.04") for this step and step 4, and only for them: step 6 needs the desktop. It asks for a terminal: start it
 with `-d` and `sleep infinity` instead of `-it`, and use `docker exec`.
 
 Tell the owner what it installs: clang 21, build tools and PacBrew's PS4 toolchain. If `sudo` asks for a password, let

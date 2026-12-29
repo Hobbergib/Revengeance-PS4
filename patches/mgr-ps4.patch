@@ -5637,12 +5637,12 @@ index 7354f60..5630ed5 100644
      s.window_worst = 0.0;
 diff --git a/app/tests/run_mgr_file_changes_test.sh b/app/tests/run_mgr_file_changes_test.sh
 new file mode 100644
-index 0000000..a850573
+index 0000000..ae02212
 --- /dev/null
 +++ b/app/tests/run_mgr_file_changes_test.sh
 @@ -0,0 +1,25 @@
 +#!/usr/bin/env bash
-+# Builds and runs test_mgr_file_changes.cpp on the PC. Needs sdk/thirdparty filled (MGR-PS4's scripts/build-mgr.sh does
++# Builds and runs test_mgr_file_changes.cpp on the PC. Needs sdk/thirdparty filled (Revengeance PS4's scripts/build-mgr.sh does
 +# it). CXX: a clang++ with C++23. KEEP=<file> keeps the program there; BUILD=<folder> keeps the SDK's objects between
 +# runs (delete it after a change to a header).
 +set -euo pipefail
@@ -5668,13 +5668,13 @@ index 0000000..a850573
 +"$OUT/test"
 diff --git a/app/tests/run_mgr_ps4_pad_test.sh b/app/tests/run_mgr_ps4_pad_test.sh
 new file mode 100755
-index 0000000..f0326f9
+index 0000000..dfaa66a
 --- /dev/null
 +++ b/app/tests/run_mgr_ps4_pad_test.sh
 @@ -0,0 +1,26 @@
 +#!/usr/bin/env bash
 +# Builds and runs test_mgr_ps4_pad.cpp on the PC: the PS4 port's real pad driver, menu input and developer overlay with
-+# a simulated DualShock 4. Needs sdk/thirdparty filled (MGR-PS4's scripts/build-mgr.sh does it), OpenOrbis's headers
++# a simulated DualShock 4. Needs sdk/thirdparty filled (Revengeance PS4's scripts/build-mgr.sh does it), OpenOrbis's headers
 +# (OPENORBIS) and ps4-kit (PS4_KIT). CXX: a clang++ with lld and the PC's libstdc++.
 +set -euo pipefail
 +ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -7253,7 +7253,7 @@ index f048179..b2338d5 100644
  }  // namespace rex::filesystem
 diff --git a/sdk/include/rex/filesystem/file_patch.h b/sdk/include/rex/filesystem/file_patch.h
 new file mode 100644
-index 0000000..a9c3c81
+index 0000000..691297b
 --- /dev/null
 +++ b/sdk/include/rex/filesystem/file_patch.h
 @@ -0,0 +1,61 @@
@@ -7264,7 +7264,7 @@ index 0000000..a9c3c81
 + * copy as it is: the reads of the archive get the changed bytes, everything else comes from the copy. Nothing about it
 + * is a game's own; HostPathDevice::ApplyPatches uses it for a whole folder.
 + *
-+ * The file (<game file>.rxpatch, little-endian; scripts/dumps/cpk_patch.py in MGR-PS4 writes it):
++ * The file (<game file>.rxpatch, little-endian; scripts/dumps/cpk_patch.py of Revengeance PS4 writes it):
 + *   char[8]  "RXPATCH1"
 + *   uint32   number of ranges, uint32 0
 + *   uint64   size of the original, uint64 size of the patched file (not smaller)
