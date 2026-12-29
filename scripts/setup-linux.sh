@@ -59,13 +59,17 @@ kit() {
 }
 
 sources() {
-    local src="$HOME/mgr-build/src" patch="$REPO/patches/mgr-ps4.patch" applied
+    local src="$HOME/mgr-build/src" patch="$REPO/patches/mgr-ps4.patch" applied old f
     mkdir -p "$src"
     [ -d "$src/mgr-nx-deko" ] || git clone -q https://github.com/tuancapoo/mgr-nx-deko "$src/mgr-nx-deko"
     applied="$src/mgr-nx-deko/.git/mgr-ps4.patch"  # the patch these sources have
     if ! cmp -s "$patch" "$applied"; then
         cd "$src/mgr-nx-deko"
+        old="$(mktemp -d)"
         if [ -f "$applied" ]; then
+            git apply --numstat "$applied" | cut -f3 | while read -r f; do
+                [ ! -f "$f" ] || cp -p --parents "$f" "$old"
+            done
             git apply --whitespace=nowarn -R "$applied"
             rm "$applied"
         else
@@ -73,6 +77,11 @@ sources() {
         fi
         git apply --whitespace=nowarn "$patch"
         cp "$patch" "$applied"
+        # What is the same in both patches keeps its date: the next build compiles only what changed, not the whole game.
+        (cd "$old" && find . -type f) | while read -r f; do
+            ! cmp -s "$old/$f" "$f" || touch -r "$old/$f" "$f"
+        done
+        rm -rf "$old"
         cd - >/dev/null
     fi
     [ -d "$src/rexglue-sdk" ] || git clone -q https://github.com/rexglue/rexglue-sdk "$src/rexglue-sdk"

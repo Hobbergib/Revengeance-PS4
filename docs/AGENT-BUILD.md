@@ -5,11 +5,11 @@ This goes on where `scripts/dumps/AGENT.md` ended. The extracted Xbox 360 game i
 1. A package with the PS3's button pictures and without a menu, in two versions: the normal one and one with LTO, which
    may be faster.
 2. The PS3's movies in a folder of their own on the PS4.
-3. The addresses of the game's movie code, in case the larger movies need more memory.
-4. Frame rate measurements. The goal is a locked 60 at a fixed 720p, and at 1080p if the PS4 can hold it there.
+3. Frame rate measurements. The goal is a locked 60 at a fixed 720p, and at 1080p if the PS4 can hold it there.
 
-If you did an earlier version of these steps, start again at step 1: what is built already is used again. Only the
-game's own code has to be compiled once more for LTO.
+If you built `MGR-v00.10.pkg` with an earlier version of these steps, start again at step 1: what is built already is
+used again, and step 4 says what to leave out. Don't send that package to the PS4: it has the old menu and the Xbox
+buttons.
 
 `REPO` is this repository. `PS3` is the owner's PS3 folder, the one that holds `PS3_GAME`.
 
@@ -64,20 +64,34 @@ and layouts", and write one file of about 15 MB, `~/mgr-build/patches/media/data
 `sha1sum ~/mgr-build/game/default.xex` must say `2dffd4d46e727d4a64c331d54251c4d9a0a26edf`. If not, don't build: report
 it and go on with step 5.
 
+The first three make the game's C++ code and its shaders. **Leave them out if you built `MGR-v00.10.pkg` before:**
+nothing they read has changed since, and running them again would only make the whole game compile again.
+
 ```bash
 bash scripts/build-mgr.sh host
 MGR_FLAVOR=optimised bash scripts/build-mgr.sh codegen
 bash scripts/build-mgr.sh shaders
-bash scripts/build-mgr.sh app
-MGR_VERSION=00.10 bash scripts/build-mgr.sh pkg
-MGR_LTO=1 bash scripts/build-mgr.sh app
-MGR_LTO=1 MGR_VERSION=00.10 bash scripts/build-mgr.sh pkg
 ```
 
-The packages are `out/MGR-v00.10.pkg` and `out/MGR-v00.10-lto.pkg`. `pkg` must say "with the PS3 icons". The logs are in
-`~/mgr-build/logs`. `app` takes the longest: it compiles the whole game, once for each package. Run it in the background
-and do steps 5 and 6 meanwhile. If the LTO one fails, for example for lack of memory, report it and go on with the
-normal one.
+The normal package:
+
+```bash
+bash scripts/build-mgr.sh app
+MGR_VERSION=00.11 bash scripts/build-mgr.sh pkg
+```
+
+It is `out/MGR-v00.11.pkg`, and `pkg` must say "with the PS3 icons". The logs are in `~/mgr-build/logs`. The first `app`
+compiles the whole game and takes long: run it in the background. After an earlier build it compiles only what changed.
+
+Then the one with LTO, in the background. It always compiles the whole game once more, in a folder of its own:
+
+```bash
+MGR_LTO=1 bash scripts/build-mgr.sh app
+MGR_LTO=1 MGR_VERSION=00.11 bash scripts/build-mgr.sh pkg
+```
+
+It is `out/MGR-v00.11-lto.pkg`. **Don't wait for it:** go on with step 5, step 6 and part A of the PS4 test. If it
+fails, for example for lack of memory, report it and go on with the normal package.
 
 ### 5. Prepare the PS3 movies
 
@@ -94,37 +108,20 @@ is what the movie says it has, `nb_read_packets` what is in the file. The second
 ```bash
 M=~/mgr-build/ps3-movies/media/movie/ev0000.usm
 ffprobe -v error -count_packets -select_streams v:0 -show_entries stream=nb_frames,nb_read_packets "$M"
-ffmpeg -nostdin -v error -i "$M" -map 0:v -f null -
+ffmpeg -nostdin -v error -i "$M" -map 0:v:0 -f null -
 ```
 
-"Error during demuxing: Invalid data found" means that ffmpeg came to a place where no next piece of the movie starts.
-With the same count twice, that place is after the last picture and harmless. With two different counts, or messages
-about damaged pictures, don't send the movie to the PS4: do the same with the Xbox 360's `ev0000` and report both.
+The same count twice and no message: it is whole. With two different counts, or messages about damaged pictures, don't
+send the movie to the PS4: do the same with the Xbox 360's `ev0000` and report both.
 
-### 6. Find the movie code
+### 6. Report to the owner
 
-After `codegen`, the game's code is in `~/mgr-build/src/mgr-nx-deko/app/generated/default/`, one C++ function per game
-function, named after its address (`sub_828ACXXX`). Find these three. The ranges are estimates from another port, so
-look around them too:
-
-| Function | Expected in | What it does |
-|---|---|---|
-| Start a movie | `828AC8E0`-`828AD588` | `r3` is the movie object. Reads its state (+8), its heap (+12) and CRI's player (+32). Returns 0 while the width (+64) is still `0xFFFFFFFF`. Then works out a size, asks the heap for it and keeps the address (+40) |
-| Take memory from a heap | `828C4CF0`-`828C68F8` | Called by the first: `r3` is the heap, `r4` the size. Returns the address, or 0 if there is no room |
-| Release a movie | `828AE0D8`-`828AED80` | `r3` is the movie object. If +40 isn't 0, gives that memory back |
-
-Give each address with the lines that show it. Don't paste more of the game's code than that. "Not found" is a good
-answer too; don't guess.
-
-### 7. Report to the owner
-
-Write `~/mgr-work/report2.md` and show it to the owner as text they can copy, at most 60 lines:
+Write `~/mgr-work/report3.md` and show it to the owner as text they can copy, at most 60 lines:
 
 - the PC: Linux version, CPU threads, RAM, free disk space;
 - what worked, what didn't, and every change you made to the scripts;
 - what `ps3_icons.py` said, if it wasn't what step 3 expects;
-- the three addresses from step 6;
-- both packages' sizes, how many movies are ready, and `ev0000`'s two counts;
+- the packages' sizes, how many movies are ready, and `ev0000`'s two counts;
 - what you saw and what you only suspect.
 
 Then offer the owner the test below.
@@ -138,11 +135,12 @@ upload. The game goes there once (7.3 GB).
 
 ```bash
 python3 scripts/upload-data.py ~/mgr-build/game --host PS4_IP
-curl --ftp-create-dirs -T out/MGR-v00.10.pkg ftp://PS4_IP:2121/data/pkg/
-curl -T out/MGR-v00.10-lto.pkg ftp://PS4_IP:2121/data/pkg/
+curl --ftp-create-dirs -T out/MGR-v00.11.pkg ftp://PS4_IP:2121/data/pkg/
 ```
 
-The owner installs `MGR-v00.10.pkg` with GoldHEN's Package Installer, starts it and checks:
+The game's upload can run while the packages build.
+
+The owner installs `MGR-v00.11.pkg` with GoldHEN's Package Installer, starts it and checks:
 
 - Does it start, and does the first movie of a new game play to its end?
 - Are the buttons PlayStation's, in the menus and in the game (the quick-time events, Blade Mode)? Does the controller
@@ -152,15 +150,15 @@ The owner installs `MGR-v00.10.pkg` with GoldHEN's Package Installer, starts it 
 
 ### B. Is it a locked 60?
 
-The log measures by itself: a `[pace]` line every 10 seconds. The owner plays the same fight four times, a big one, for
-two minutes each:
+This needs both packages: send `out/MGR-v00.11-lto.pkg` the same way. The log measures by itself: a `[pace]` line every
+10 seconds. The owner plays the same fight four times, a big one, for two minutes each:
 
 | Round | Package | Resolution |
 |---|---|---|
-| 1 | `MGR-v00.10.pkg` | 720 |
-| 2 | `MGR-v00.10.pkg` | 1080 |
-| 3 | `MGR-v00.10-lto.pkg` | 1080 |
-| 4 | `MGR-v00.10-lto.pkg` | 720 |
+| 1 | `MGR-v00.11.pkg` | 720 |
+| 2 | `MGR-v00.11.pkg` | 1080 |
+| 3 | `MGR-v00.11-lto.pkg` | 1080 |
+| 4 | `MGR-v00.11-lto.pkg` | 720 |
 
 - For the resolution, close the game, get `/data/MGR/mgr.toml`, set both `sa2_render_height_` lines (take the `#` away
   for 1080, put it back for 720), send it back and start the game.
@@ -172,7 +170,7 @@ two minutes each:
 
 Last, for the slowest 720 round: set `mgr_profile_button = true` in `mgr.toml`, start the game, and hold the touch pad
 in the same fight. Get the profile from `/data/MGR/profiles/` and name its functions with
-`python3 ~/ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/v00.10.elf PROFILE_FILE` (`v00.10-lto.elf` for the LTO
+`python3 ~/ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/v00.11.elf PROFILE_FILE` (`v00.11-lto.elf` for the LTO
 package). Report the busiest threads and their functions. Then set it back to `false`.
 
 ### C. The PS3's movies
@@ -194,6 +192,6 @@ To go back, delete `/data/MGR/overlay` on the PS4: the Xbox 360's movies are sti
 
 ### Report
 
-Add to `report2.md`: the answers of A and C, the four rounds of B as a table, and from the newest log the `[patch]`,
+Add to `report3.md`: the answers of A and C, the four rounds of B as a table, and from the newest log the `[patch]`,
 `[overlay]`, `[movie]`, `[clock]` and error lines. If something doesn't start, get `/data/MGR/boot-trace.log` and
 `/data/MGR/crash.log` too.

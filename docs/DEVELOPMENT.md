@@ -155,6 +155,14 @@ logo has another shape (1024x320, not 1024x360) and is no larger, so `ps3_movies
 plays the PS3's on a console is **not tested yet**. mgr-ps5 plays 1920x1080 ones in the same game: it adds memory from
 the system heap when the movie object's own heap is too small, because the game otherwise skips the movie.
 
+If this port needs that too, this is the code, found in the generated C++ of the supported `default.xex`:
+
+| Function | Address | What it does |
+|---|---|---|
+| Start a movie | `828AF570` | `r3` is the movie object. Takes the heap from +12 and CRI's player from +32, works out a size (`82685B10`), asks for that much with alignment 32 and keeps the address at +40. With no room it gives the movie up (`828AEB40`). `828B1910` calls it in state 2 (+8) |
+| Take memory from a heap | `828C6758` | `r3` the heap, `r4` the size, `r5` the alignment. Tries a second heap (+48) before it returns 0. 1,459 functions call it, so a change belongs at the call in `828AF570` |
+| Release a movie | `828B0D30` | Closes the player, then gives +36 and +40 back to the heap it finds in the word before each block: memory from elsewhere needs a valid heap there |
+
 **Button icons:** all in one DXT5 texture, `ui_core.dtt`'s `core.wtb`, texture 1: 128x1024 on the Xbox 360, 512x512 on
 the PS3, with the same 78 names in the same order in `ui_core.dat`'s `core.uvd`. 26 icons and the controller differ in
 size. A `.uvd` is big-endian on both: a 16-byte header (the texture and icon counts, the offsets of the icons and
@@ -172,8 +180,8 @@ here: the Xbox 360's `core0005.uid` has the PS3's size for the controller.
 `ps3_icons.py` takes the PS3's `.uvd` and `.uid` as they are and writes the PS3's pictures the Xbox 360's way: blocks in
 32x32 tiles, bytes swapped in pairs, a D3D texture header with the new size and pitch. Pictures that look the same on
 both stay the Xbox 360's. The new archives go uncompressed behind the end of `data000.cpk`, whose index points to them
-(181 of its 3163 files are stored that way on the disc). With the menu files of one pair of dumps, all 42 archives (three menus,
-seven languages) read back equal to the PS3's, byte for byte.
+(181 of its 3163 files are stored that way on the disc). With the menu files of one pair of dumps, all 42 archives
+(three menus, seven languages) read back equal to the PS3's, byte for byte.
 
 The texture containers' layout comes from Kerilk's [noesis_bayonetta_pc](https://github.com/Kerilk/noesis_bayonetta_pc)
 (MIT) and [bayonetta_tools](https://github.com/Kerilk/bayonetta_tools) (BSD-2-Clause), the facts about icons and movies
