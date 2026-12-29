@@ -111,6 +111,13 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
   `/data/MGR/shader_capture`; `scripts/build-mgr.sh shaders` merges `~/mgr-build/shaders/captures/*.bin` into the
   next cache.
 
+## Comparing with the PS3 version
+
+`scripts/dumps/` reads your own Xbox 360 and PS3 dumps, both extracted, and changes nothing in them.
+`compare_dumps.py` reports which of the PS3's movies have the Xbox 360's layout and which files differ,
+`collect_ui.py` zips the menu, icon and font files, `test_dumps.py` checks both on made-up data, and `AGENT.md` has the
+steps for a coding agent. The results hold game data or its file names: keep them out of git.
+
 ## Diagnostics
 
 - `/data/MGR/logs/mgr_NNN.log` (one for every session), ps4-kit's `boot-trace.log` and `crash.log`. Symbolize a crash

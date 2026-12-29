@@ -9,7 +9,7 @@ prompts everywhere the game shows a button, with gameplay and all other assets u
 reusable by other statically recompiled games.
 
 **Decided by you:** the icons ship inside the FPKG; the art comes from your own PS3 dump, and the target is your own
-Xbox 360 dump; symbols are Cross, Circle, Square, Triangle, L1, R1, L2, R2, Options and Share.
+Xbox 360 dump; **no icon is redrawn: the PS3's pictures are used exactly as they are.** Users make the patch from their own PS3 dump.
 
 **Done when:** every screen on the test checklist shows the right prompt on your PS4, and removing the patch brings back
 the original icons.
@@ -48,8 +48,8 @@ the original icons.
 - Same size and layout on both consoles: use the PS3 texture as it is. The compressed blocks are only reordered for the
   Xbox 360's memory layout, so there is no quality loss.
 - Different layout: copy icon by icon into the Xbox texture, leaving all other pixels alone.
-- The PS3 has Start and Select. Start becomes an OPTIONS icon, and Select (the Xbox's Back) an OPTIONS icon with a hold
-  mark, both drawn to match the PS3 set.
+- Start and Back get the PS3's START and SELECT pictures, unchanged. On the PS4, START is OPTIONS tapped and SELECT is
+  OPTIONS held; the README's controls table says so.
 - Size, format, mip levels and transparency always stay those of the Xbox texture. The build stops if they differ.
 - Archive entries that were compressed are stored compressed again **[call]**, so the game loads them the usual way.
 
@@ -86,19 +86,17 @@ the original icons.
 
 - Prompts baked into the `movie_ui` videos. I'll list them if there are any, and we decide then.
 - PS5 icons, a menu switch between icon sets, and any other change to controls or gameplay.
-- Publishing the FPKG or the patch: both contain game art, so they are for your own console.
+- Publishing the FPKG or the patch: both contain game art, so they are for your own console. For the same reason no PS3
+  texture or movie goes into the repository, only the tools that take them from a dump **[call]**.
+- The PS3's movies: a separate piece of work, designed once `scripts/dumps/compare_dumps.py` has read both dumps.
+- The PS3's extra graphical effects: they are in the PS3's own program and shaders, and this port is built from the
+  Xbox 360's, so there is nothing to copy over.
 
 ## Risks
 
 - **No dump has been read yet.** Archive names, layouts and texture IDs on the console versions are unconfirmed.
 - The game may check its archives in a way that rejects a changed table of contents. The first PS4 test shows this.
 - The PS3 and Xbox layouts may differ more than expected, which means more icon-by-icon work.
-
-## The icon for Back
-
-You asked for a Share symbol. Share can't be used by the port, so a Share icon would name a button that does nothing. Back
-is OPTIONS held, so its icon is OPTIONS with a hold mark **[call]**. If you move Back to another button, only this icon
-changes.
 
 ## What you get at the end
 

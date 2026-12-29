@@ -6,6 +6,12 @@ out/
 *.7z
 *.iso
 *.xex
+*.cpk
+*.usm
+mgr-ui-files.zip
+report.json
+report.md
+__pycache__/
 
 # Console logs, profiles and clips
 logs/
