@@ -35,7 +35,8 @@ You collect the facts and write a report. You don't build, convert or replace an
    python3 ~/mgr-build/src/mgr-nx-deko/tools/extract_iso.py "$ISO" -o ~/mgr-build/game
    ```
 
-4. **Compare the dumps.** This writes `report.md` and `report.json`:
+4. **Compare the dumps.** This writes `report.md` and `report.json`. Expect a different picture size: the Xbox 360's
+   movies are said to be 1024x576 and the PS3's 1280x720. That alone is not a problem; report what you find.
 
    ```bash
    python3 "$REPO/scripts/dumps/test_dumps.py"

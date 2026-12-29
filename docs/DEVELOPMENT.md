@@ -118,6 +118,11 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
 `collect_ui.py` zips the menu, icon and font files, `test_dumps.py` checks both on made-up data, and `AGENT.md` has the
 steps for a coding agent. The results hold game data or its file names: keep them out of git.
 
+What others report about the movies, not checked against a dump yet: the Xbox 360's are MPEG-1 at 1024x576 (5.3 GB in
+all), the PS3's (18.2 GB) and the PC's are 1280x720 at 20-24 Mbit/s and 29.97 fps. The PC's `ev0000.usm` is 943.51 MiB
+and the PS3's about 943 MB, so they may be the same files. A PC mod plays the Xbox 360's movies in the PC version, so
+that version of the game takes both sizes.
+
 ## Diagnostics
 
 - `/data/MGR/logs/mgr_NNN.log` (one for every session), ps4-kit's `boot-trace.log` and `crash.log`. Symbolize a crash

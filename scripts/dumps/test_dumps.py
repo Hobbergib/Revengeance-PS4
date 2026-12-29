@@ -121,6 +121,7 @@ def main():
             "media/movie/ev0000.usm": usm(size=300000),
             "media/movie/ev0010.usm": usm(size=300000),
             "media/movie/ev0020.usm": usm(size=300000),
+            "media/movie/ev0030.usm": usm(size=300000, width=1024, height=576),
             "media/movie/ev0099.usm": usm(size=300000),
             "media/movie_ui/title.usm": usm(size=300000),
             "media/movie/broken.usm": b"nothing",
@@ -130,6 +131,7 @@ def main():
             "PS3_GAME/USRDIR/data/data000.cpk": cpk([(n, c + b"!") for n, c in ui], mask=True),
             "PS3_GAME/USRDIR/data/movie/EV0000.usm": usm(size=900000),
             "PS3_GAME/USRDIR/data/movie/ev0010.usm": usm(size=900000, width=1920, height=1080, audio=((2, 6),)),
+            "PS3_GAME/USRDIR/data/movie/ev0030.usm": usm(size=900000),
             "PS3_GAME/USRDIR/data/data001.cpk": cpk([("movie/ev0020.usm", usm(size=900000)), ("snd/a.bin", b"a")]),
             "PS3_GAME/USRDIR/data/movie_ui/title.usm": usm(size=900000, codec=5, video=b"\0\0\0\1\x67\x64" + b"\1" * 60),
             "PS3_GAME/USRDIR/data/big.bin.66600": b"part",
@@ -139,7 +141,8 @@ def main():
         full = json.load(open(os.path.join(out, "report.json")))
         text = open(os.path.join(out, "report.md"), encoding="utf-8").read()
         pairs = {p["movie"]: p for p in full["movies"]["pairs"]}
-        assert set(pairs) == {"movie/ev0000.usm", "movie/ev0010.usm", "movie/ev0020.usm", "movie_ui/title.usm"}, pairs
+        assert set(pairs) == {"movie/ev0000.usm", "movie/ev0010.usm", "movie/ev0020.usm", "movie/ev0030.usm",
+                              "movie_ui/title.usm"}, pairs
         assert pairs["movie/ev0000.usm"]["differences"] == []
         assert pairs["movie/ev0020.usm"]["differences"] == []  # inside a .cpk on one side
         assert {d.split(":")[0] for d in pairs["movie/ev0010.usm"]["differences"]} == {"picture", "audio"}
@@ -155,7 +158,10 @@ def main():
         assert full["ps3"]["title"]["TITLE_ID"] == "BLUS00000" and "BLUS00000" in text
         assert full["ps3"]["split_files"] == ["PS3_GAME/USRDIR/data/big.bin.66600"] and "66600" in text
         assert ["only/xbox.dat", 15] in full["archives"]["only_xbox"]
-        assert "**2 of 4** paired movies have the same layout" in text, text
+        assert pairs["movie/ev0030.usm"]["differences"] == ["picture: 1024x576 / 1280x720"]
+        assert "**2 of 5** paired movies have the same layout" in text, text
+        assert "**1** more differ only in the picture's size" in text, text
+        assert "| movie/ev0030.usm | 0.29 / 0.86 |" in text, text  # megabytes, Xbox 360 / PS3
         assert t not in text  # no folder names of the user's
         assert {p: h for p, h in digest(t).items() if not p.startswith(out)} == before
 

@@ -186,8 +186,10 @@ def write_report(dumps, result):
     movies = result["movies"]
     pairs = movies["pairs"]
     same = [p for p in pairs if not p["differences"]]
+    resized = [p for p in pairs if p["differences"] and all(d.startswith("picture:") for d in p["differences"])]
     lines += ["", "## Movies", "", f"**{len(same)} of {len(pairs)}** paired movies have the same layout (codec, picture, "
-              "rate, length, audio tracks) in both versions.", ""]
+              "rate, length, audio tracks) in both versions.", f"**{len(resized)}** more differ only in the picture's size.",
+              ""]
     for label in dumps:
         kinds = collections.Counter((m["codec"], f"{m['width']}x{m['height']}", m["fps"], " + ".join(m["audio"]))
                                     for m in dumps[label]["movies"].values())
@@ -195,11 +197,12 @@ def write_report(dumps, result):
                   for (codec, picture, fps, audio), n in kinds.most_common()]
     for name in ("only_xbox", "only_ps3"):
         lines.append(f"- {name.replace('_', ' ')}: {', '.join(movies[name]) or 'none'}")
-    lines += ["", "| Movie | Mbit/s Xbox / PS3 | Largest frame | First video bytes, PS3 | Differences (Xbox / PS3) |",
-              "|---|---|---|---|---|"]
+    lines += ["", "| Movie | MB Xbox / PS3 | Mbit/s Xbox / PS3 | Largest frame | First video bytes, PS3 | Differences (Xbox / PS3) |",
+              "|---|---|---|---|---|---|"]
     for p in pairs:
         x, s = p["xbox"], p["ps3"]
-        lines.append(f"| {p['movie']} | {x['mbps']} / {s['mbps']} | {x['largest_frame']} / {s['largest_frame']} "
+        lines.append(f"| {p['movie']} | {x['bytes'] / MB:.2f} / {s['bytes'] / MB:.2f} | {x['mbps']} / {s['mbps']} "
+                     f"| {x['largest_frame']} / {s['largest_frame']} "
                      f"| {s.get('stream', '')} | {'; '.join(p['differences']) or 'none'} |")
 
     archives = result["archives"]
