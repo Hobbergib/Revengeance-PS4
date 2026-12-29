@@ -2,7 +2,8 @@
 """Uploads your extracted game (default.xex and media/) to /data/MGR/game_root on the console over FTP.
 
 From the SMW port's uploader: one connection for every file; folders are created as needed; a file already on the
-console with the same size is skipped, so an interrupted upload resumes where it stopped. The disc's dashboard
+console with the same size is skipped, so an interrupted upload resumes where it stopped. A file gets its name when it
+is whole: until then it is <name>.part, which the port doesn't read. The disc's dashboard
 extras ($SystemUpdate, AvatarAssetPack, nxeart) are not needed by the game and are left out. Run it from Windows
 (uploads sent from inside WSL were undone on the console, see ps4-kit's scripts/upload.sh):
 
@@ -105,8 +106,15 @@ def main():
         else:
             for attempt in range(3):
                 try:
+                    path = posixpath.join(rdir, name)
                     with open(p, "rb") as fh:
-                        ftp.storbinary("STOR " + posixpath.join(rdir, name), fh, blocksize=1 << 20)
+                        ftp.storbinary(f"STOR {path}.part", fh, blocksize=1 << 20)
+                    if name in listing[rdir]:  # another size: not every server renames over a file
+                        try:
+                            ftp.delete(path)
+                        except ftplib.error_perm:
+                            pass  # gone already, at the attempt before
+                    ftp.rename(path + ".part", path)
                     break
                 except ftplib.all_errors as e:
                     print(f"  retry {name}: {e}", flush=True)

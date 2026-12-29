@@ -8,8 +8,8 @@ This goes on where `scripts/dumps/AGENT.md` ended. The extracted Xbox 360 game i
 3. A check on the PC, without the PS4: the port runs there with the real game.
 4. Frame rate measurements. The goal is a locked 60 at a fixed 720p, and at 1080p if the PS4 can hold it there.
 
-If you built `MGR-v00.10.pkg` or `MGR-v00.11.pkg` with an earlier version of these steps, start again at step 1: what is
-built already is used again, and step 4 says what to leave out. Send only the new package to the PS4.
+If you built `MGR-v00.10.pkg`, `v00.11` or `v00.12` with an earlier version of these steps, start again at step 1: what
+is built already is used again, and step 4 says what to leave out. Send only the new package to the PS4.
 
 `REPO` is this repository. `PS3` is the owner's PS3 folder, the one that holds `PS3_GAME`.
 
@@ -49,6 +49,9 @@ sudo bash scripts/setup-linux.sh packages
 bash scripts/setup-linux.sh
 ```
 
+Run the second one after every `git pull`: it brings a new patch and a new graphics driver into what is built already. It
+ends with `ready:`, and its `mesa:` line must say `31 PS4 patches`.
+
 ### 3. Make the PS3's button pictures ready
 
 ```bash
@@ -64,8 +67,9 @@ and layouts", and write one file of about 15 MB, `~/mgr-build/patches/media/data
 `sha1sum ~/mgr-build/game/default.xex` must say `2dffd4d46e727d4a64c331d54251c4d9a0a26edf`. If not, don't build: report
 it and go on with step 5.
 
-The first three make the game's C++ code and its shaders. **Leave them out if you built `MGR-v00.10.pkg` or
-`MGR-v00.11.pkg` before:** nothing they read has changed since, and running them again would only make the whole game compile again.
+The first three make the game's C++ code and its shaders. **Leave them out if you built `MGR-v00.10.pkg`
+or a later one before:** nothing they read has changed since, and running them again would only make the whole game
+compile again.
 
 ```bash
 bash scripts/build-mgr.sh host
@@ -77,10 +81,10 @@ The normal package:
 
 ```bash
 bash scripts/build-mgr.sh app
-MGR_VERSION=00.12 bash scripts/build-mgr.sh pkg
+MGR_VERSION=00.13 bash scripts/build-mgr.sh pkg
 ```
 
-It is `out/MGR-v00.12.pkg`, and `pkg` must say "with the PS3 icons". The logs are in `~/mgr-build/logs`. The first `app`
+It is `out/MGR-v00.13.pkg`, and `pkg` must say "with the PS3 icons". The logs are in `~/mgr-build/logs`. The first `app`
 compiles the whole game and takes long: run it in the background. After an earlier build it compiles only what changed.
 
 Then the PC version for step 6, in the background. It is the same port as a Linux program, and compiles the whole game
@@ -94,10 +98,10 @@ Last the package with LTO, also in the background and also the whole game again.
 
 ```bash
 MGR_LTO=1 bash scripts/build-mgr.sh app
-MGR_LTO=1 MGR_VERSION=00.12 bash scripts/build-mgr.sh pkg
+MGR_LTO=1 MGR_VERSION=00.13 bash scripts/build-mgr.sh pkg
 ```
 
-It is `out/MGR-v00.12-lto.pkg`. **Don't wait for it:** go on with the next steps and part A of the PS4 test. If it or
+It is `out/MGR-v00.13-lto.pkg`. **Don't wait for it:** go on with the next steps and part A of the PS4 test. If it or
 the PC version fails, for example for lack of memory, report it and go on with the normal package.
 
 ### 5. Prepare the PS3 movies
@@ -195,30 +199,33 @@ upload. The game goes there once (7.3 GB).
 
 ```bash
 python3 scripts/upload-data.py ~/mgr-build/game --host PS4_IP
-curl --ftp-create-dirs -T out/MGR-v00.12.pkg ftp://PS4_IP:2121/data/pkg/
+curl --ftp-create-dirs -T out/MGR-v00.13.pkg ftp://PS4_IP:2121/data/pkg/
 ```
 
 The game's upload can run while the packages build.
 
-The owner installs `MGR-v00.12.pkg` with GoldHEN's Package Installer, starts it and checks:
+The owner installs `MGR-v00.13.pkg` with GoldHEN's Package Installer, starts it and checks:
 
 - Does it start, and does the first movie of a new game play to its end?
 - Are the buttons PlayStation's, in the menus and in the game (the quick-time events, Blade Mode)? Does the controller
   screen in the options look right: every label at its button, nothing missing or in the wrong place?
 - Does tapping OPTIONS pause the game? Does holding it open the codec?
 - Does L3 + R3 start Ripper Mode? Does the touch pad do nothing?
+- Is the picture whole, in the menus and in the game? This version uses all 8 of the PS4's render backends, and nobody has
+  seen that on a console with this driver yet. If parts are missing, striped or flicker, or the screen stays black, set
+  `mgr_gpu_all_backends = false` in `/data/MGR/mgr.toml` and start again. Report whether that helps, and keep it so.
 
 ### B. Is it a locked 60?
 
-This needs both packages: send `out/MGR-v00.12-lto.pkg` the same way. The log measures by itself: a `[pace]` line every
+This needs both packages: send `out/MGR-v00.13-lto.pkg` the same way. The log measures by itself: a `[pace]` line every
 10 seconds. The owner plays the same fight four times, a big one, for two minutes each:
 
 | Round | Package | Resolution |
 |---|---|---|
-| 1 | `MGR-v00.12.pkg` | 720 |
-| 2 | `MGR-v00.12.pkg` | 1080 |
-| 3 | `MGR-v00.12-lto.pkg` | 1080 |
-| 4 | `MGR-v00.12-lto.pkg` | 720 |
+| 1 | `MGR-v00.13.pkg` | 720 |
+| 2 | `MGR-v00.13.pkg` | 1080 |
+| 3 | `MGR-v00.13-lto.pkg` | 1080 |
+| 4 | `MGR-v00.13-lto.pkg` | 720 |
 
 - For the resolution, close the game, get `/data/MGR/mgr.toml`, set both `sa2_render_height_` lines (take the `#` away
   for 1080, put it back for 720), send it back and start the game.
@@ -232,9 +239,13 @@ Then, with the package that did better, the same fight at 720 once more with `ba
 it switches the model data checks on other cores off and on every 4 seconds. Report the `[renut A/B]` lines (the render
 thread's time for both) and the `model data checks` lines, and take the line out again.
 
+Then the render backends: the same fight at 1080 with `mgr_gpu_all_backends = false`, against the 1080 round of the same
+package. The third time of the `[pace]` lines, the GPU's, is the one to compare. Take the line out again if all 8 were
+fine.
+
 Last, for the slowest 720 round: set `mgr_profile_button = true` in `mgr.toml`, start the game, and hold the touch pad
 in the same fight. Get the profile from `/data/MGR/profiles/` and name its functions with
-`python3 ~/ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/v00.12.elf PROFILE_FILE` (`v00.12-lto.elf` for the LTO
+`python3 ~/ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/v00.13.elf PROFILE_FILE` (`v00.13-lto.elf` for the LTO
 package). Report the busiest threads and their functions. Then set it back to `false`.
 
 ### C. The PS3's movies

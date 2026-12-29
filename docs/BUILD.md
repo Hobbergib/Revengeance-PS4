@@ -45,12 +45,12 @@ console.
    bash scripts/build-mgr.sh codegen
    bash scripts/build-mgr.sh shaders
    bash scripts/build-mgr.sh app
-   MGR_VERSION=00.12 bash scripts/build-mgr.sh pkg
+   MGR_VERSION=00.13 bash scripts/build-mgr.sh pkg
    ```
 
    `host` builds the code generator and the shader translator, `codegen` writes the game's C++ from your
    `default.xex`, `shaders` translates the shaders of your `data000.cpk`, `app` compiles the eboot (about 1.5 GB of
-   RAM per compile job) and `pkg` makes **`out/MGR-v00.12.pkg`** (title ID `MGRR00001`, about 115 MB: the game's
+   RAM per compile job) and `pkg` makes **`out/MGR-v00.13.pkg`** (title ID `MGRR00001`, about 115 MB: the game's
    files aren't in it, but for the button pictures if you made them).
 
 5. Copy your game (`default.xex` and `media/`, 7.3 GB) to the console's `/data/MGR/game_root`, with GoldHEN's FTP server

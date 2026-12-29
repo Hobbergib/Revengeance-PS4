@@ -258,7 +258,7 @@ v00.01 to v00.09 are [MGR-PS4](https://github.com/iHaiDeeZ/MGR-PS4)'s. Revengean
 | v00.07 | The rebuilt generator, the PS4's bare macro forms, the unfused multiply-adds: heavy play 47-49 fps at 1080p (game thread 16-21 ms a frame, against 33-35 in v00.05), up to 60 elsewhere |
 | v00.08 | The `[waits]` report, the `[movie]` line on scatter reads, the PC's census counters off (an atomic add per kernel call on one shared counter) |
 | v00.09 | The clock on the TSC: the game ran too fast and the story movies stalled (below) |
-| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. Back moved from the touch pad to holding OPTIONS (`libScePad` does not report Share). The PS3's button pictures and movies, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository. Tried on the PC only |
+| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. Back moved from the touch pad to holding OPTIONS (`libScePad` does not report Share). The PS3's button pictures and movies, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Tried on the PC only, where those two aren't used |
 
 ### The clock (v00.09)
 
@@ -293,11 +293,15 @@ resolution), change one thing, measure again. In this order:
    writes, so that unchanged data is not hashed at all: the renderer has that (`banjo_renut_store_cards`), but the pass
    that marks them (`tools/store_cards.py` in banjo-nx) is not in this tree and `g_banjo_store_cards` is fixed to
    `false`.
-3. **Two Mesa patches of the newer [ps4-kit](https://github.com/iHaiDeeZ/ps4-kit)** (MIT; `ps4-kit/` here is an older
-   version). `0032` makes a pipeline switch cheaper for the render thread: its author measured 1.9 to 2.5 us for one on
-   the console before it. `0036` sets the GPU up for all 8 of its render backends; now 4 of them draw, which matters
-   most at 1080p. Its author hasn't tried `0036` on a console yet: it needs a package of its own.
+3. **Two Mesa patches** from the newer [ps4-kit](https://github.com/iHaiDeeZ/ps4-kit): built, both need their measurement.
+   `0032` makes a pipeline switch cheaper for the render thread (its author measured 1.9 to 2.5 us for one on the
+   console before it). `0036` lets the GPU draw with all 8 of its render backends instead of 4, which matters most at
+   1080p; its author hadn't tried it on a console. `mgr_gpu_all_backends = false` turns `0036` off.
 4. **PS4 Pro:** nothing uses its extra speed yet. Needs someone with a Pro to try it.
+
+Once the port is tested and stable: **a builder with a window**, for Windows and Linux. You pick your game files, tick the
+optional parts (the PS3's buttons and movies) and get the package. It would run the same scripts; the build needs Ubuntu
+24.04, so on Windows through WSL 2.
 
 Looked at and left out: lower shadow and effect quality or presets (they save GPU time, and the GPU isn't the limit),
 and compiling shaders at build time, caching pipelines and preparing them at start (already there).

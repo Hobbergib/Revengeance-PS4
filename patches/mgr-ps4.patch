@@ -87,7 +87,7 @@ index f7c3be9..ee8d806 100644
      target_compile_options(sa2 PRIVATE -ffp-contract=off -fno-strict-aliasing)
  endif()
 diff --git a/app/mgr_src/mgr_main.cpp b/app/mgr_src/mgr_main.cpp
-index c742579..88fcefe 100644
+index c742579..87f5735 100644
 --- a/app/mgr_src/mgr_main.cpp
 +++ b/app/mgr_src/mgr_main.cpp
 @@ -37,6 +37,10 @@ REXCVAR_DEFINE_BOOL(mgr_shared_input, true, "MGR input",
@@ -101,7 +101,7 @@ index c742579..88fcefe 100644
  #if defined(MGR_RENUT_RENDERER)
  #include "renut_engine/gpu/banjo_renut_select.h"
  #include "renut_engine/gpu/overlay/app_integration.h"
-@@ -179,6 +183,28 @@ class MgrApp : public rex::ReXApp {
+@@ -179,6 +183,32 @@ class MgrApp : public rex::ReXApp {
      return std::unique_ptr<MgrApp>(new MgrApp(ctx, "mgr", PPCImageConfig));
    }
  
@@ -120,6 +120,10 @@ index c742579..88fcefe 100644
 +# At 720 the picture is only stretched to the TV's 1080p. AMD FSR 1 instead: sharper, but it takes GPU time.
 +#renut_fsr = true
 +
++# If parts of the picture are missing or striped, or the screen stays black, take the # away here: the GPU then draws
++# with half of its render backends, as in older versions.
++#mgr_gpu_all_backends = false
++
 +# For developers: a frame counter (1 = frames a second, 2 = with the times), and a CPU profile of the next 8 seconds
 +# in the profiles folder whenever the touch pad is held.
 +#mgr_frame_counter = 2
@@ -130,7 +134,7 @@ index c742579..88fcefe 100644
    std::string_view BuiltInConfig() const override {
  #if defined(MGR_RENUT_RENDERER)
      return "sa2_renderer = \"renut\"\n"
-@@ -192,7 +218,15 @@ class MgrApp : public rex::ReXApp {
+@@ -192,7 +222,15 @@ class MgrApp : public rex::ReXApp {
  #endif
             "input_xbox_layout = true\nmgr_shared_input = true\n"
             "sa2_renut_msaa = 0\nswitch_profile_report = false\nswitch_profile_stacks = false\n"
@@ -146,7 +150,7 @@ index c742579..88fcefe 100644
  #elif REX_PLATFORM_SWITCH
      // Performance baseline; explicit mgr.toml values still override these.
      return "sa2_renderer_native = true\ninput_xbox_layout = true\n"
-@@ -212,7 +246,7 @@ class MgrApp : public rex::ReXApp {
+@@ -212,7 +250,7 @@ class MgrApp : public rex::ReXApp {
      REXLOG_INFO("[mgr-deko] MGR reNut D3D renderer; upstream SA2 adf3a4eee524; built {} {}",
                  __DATE__, __TIME__);
  #endif
@@ -155,7 +159,7 @@ index c742579..88fcefe 100644
      if (!rex::cvar::HasNonDefaultValue("gpu_plugin")) {
        rex::cvar::SetFlagByName("gpu_plugin", "xenos");
      }
-@@ -359,6 +393,13 @@ class MgrApp : public rex::ReXApp {
+@@ -359,6 +397,13 @@ class MgrApp : public rex::ReXApp {
    }
  #endif
  
@@ -169,7 +173,7 @@ index c742579..88fcefe 100644
    void OnPostLaunchModule(rex::system::XThread* thread) override {
      if (thread && banjo::renut_gpu::Active()) {
        // MGR indexes its five-way job scheduler by the guest PCR's logical CPU.
-@@ -497,6 +538,10 @@ class MgrApp : public rex::ReXApp {
+@@ -497,6 +542,10 @@ class MgrApp : public rex::ReXApp {
    std::atomic<bool> prewarm_stop_{false};
    bool closing_ = false;
  #endif
@@ -391,6 +395,34 @@ index 25a4830..ad53d8c 100644
    auto crosses = [](uint32_t a, uint32_t len) { return a < 0xE0000000u && uint64_t(a) + len > 0xE0000000u; };
    if (crosses(dst, n) || crosses(src, n)) [[unlikely]] {
      for (uint32_t i = 0; i < n; ++i) *HostOf(base, dst + i) = *HostOf(base, src + i);
+diff --git a/app/src/renut_engine/gpu/backend/backend.cpp b/app/src/renut_engine/gpu/backend/backend.cpp
+index b7287b4..5ff6a7e 100644
+--- a/app/src/renut_engine/gpu/backend/backend.cpp
++++ b/app/src/renut_engine/gpu/backend/backend.cpp
+@@ -42,6 +42,10 @@ REXCVAR_DEFINE_BOOL(renut_vulkan_debug_layers, false, "Nuts&Bolts/Graphics",
+                     "GPU was executing to logs/vulkan_crash. Very slow. Takes effect after a "
+                     "restart.")
+     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++#if defined(__PS4__)
++REXCVAR_DEFINE_BOOL(mgr_gpu_all_backends, true, "Nuts&Bolts/Graphics",
++                    "Set the PS4's GPU up for all 8 of its render backends; off: 4 of them, as before. Read at the start");
++#endif
+ 
+ namespace plume {
+ std::unique_ptr<RenderInterface> CreateVulkanInterface();
+@@ -296,6 +300,12 @@ std::unique_ptr<plume::RenderInterface> CreateRenderInterface() {
+       EnableDeviceRemovedDiagnostics();
+     return plume::CreateD3D12Interface();
+   }
++#endif
++#if defined(__PS4__)
++  // Read by RADV when the device is created (ps4-kit's Mesa patch 0036).
++  if (!REXCVAR_GET(mgr_gpu_all_backends))
++    SetEnv("RADV_PS4_RASTER", "0");
++  RGPU_INFO("render backends in use: {} of 8 (mgr_gpu_all_backends)", REXCVAR_GET(mgr_gpu_all_backends) ? 8 : 4);
+ #endif
+   if (REXCVAR_GET(renut_vulkan_debug_layers))
+     EnableVulkanDebugLayers();
 diff --git a/app/src/renut_engine/gpu/backend/native_window.cpp b/app/src/renut_engine/gpu/backend/native_window.cpp
 index 1e805be..cc0a9d5 100644
 --- a/app/src/renut_engine/gpu/backend/native_window.cpp

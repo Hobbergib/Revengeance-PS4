@@ -39,13 +39,21 @@ packages() {
 }
 
 kit() {
-    local kit="$HOME/ps4-kit" psb="$HOME/ps4kit-build" zlib=/opt/pacbrew/ps4/openorbis/usr/lib/libz.a
+    local kit="$HOME/ps4-kit" psb="$HOME/ps4kit-build" zlib=/opt/pacbrew/ps4/openorbis/usr/lib/libz.a mesa series
     [ -f "$zlib" ] || { echo "run 'sudo bash $0 packages' first" >&2; exit 1; }
-    if [ -d "$kit/.git" ]; then  # cloned by an earlier version of this script: the same files
-        git -C "$kit" -c advice.detachedHead=false checkout -q 6a80791
-    else  # only what differs is written, so nothing compiles again without need
-        rsync -rc "$REPO/ps4-kit/" "$kit/"
+    if [ -d "$kit/.git" ]; then  # a clone. An earlier version of this script made one: it becomes a plain folder
+        if [ "$(git -C "$kit" rev-parse --short=7 HEAD)" != 6a80791 ] ||
+            ! git -C "$kit" -c core.fileMode=false diff --quiet HEAD ||
+            [ -n "$(git -C "$kit" ls-files --others -- gpu/mesa-patches)" ]; then
+            echo "$kit is a clone with other work in it: move it away and run this again" >&2
+            exit 1
+        fi
+        mv "$kit/.git" "$kit/.git-before"
     fi
+    # Only what differs is written, so nothing compiles again without need.
+    rsync -rc --exclude=/gpu/mesa-patches "$REPO/ps4-kit/" "$kit/"
+    mkdir -p "$kit/gpu/mesa-patches"
+    rsync -rc --delete "$REPO/ps4-kit/gpu/mesa-patches/" "$kit/gpu/mesa-patches/"
     # Its scripts call each other directly. A clone or a Windows folder may not have the executable bit.
     find "$kit" -name "*.sh" -exec chmod +x {} +
     chmod +x "$kit"/toolchain/bin/*
@@ -54,13 +62,21 @@ kit() {
     # libc++ (from source), zlib (PacBrew's) and Mesa (from source).
     [ -f "$psb/sysroot/lib/libc++.a" ] || bash "$kit/toolchain/build-libcxx.sh"
     cp "$zlib" "$psb/sysroot/lib/"
-    if [ ! -d "$psb/src/mesa/.git" ]; then  # build-mesa.sh would clone the whole history: 1 GB
-        rm -rf "$psb/src/mesa.new"
+    mesa="$psb/src/mesa"
+    if [ ! -d "$mesa/.git" ]; then  # build-mesa.sh would clone the whole history: 1 GB
+        rm -rf "$mesa.new"
         git clone -q --depth 1 --branch mesa-26.0.8 -c advice.detachedHead=false \
-            https://gitlab.freedesktop.org/mesa/mesa.git "$psb/src/mesa.new"
-        git -C "$psb/src/mesa.new" switch -q -c ps4-kit
-        git -C "$psb/src/mesa.new" -c user.name=ps4-kit -c user.email=ps4-kit@localhost am -q "$kit"/gpu/mesa-patches/*.patch
-        mv "$psb/src/mesa.new" "$psb/src/mesa"
+            https://gitlab.freedesktop.org/mesa/mesa.git "$mesa.new"
+        mv "$mesa.new" "$mesa"
+    fi
+    # The kit's patches, on a branch named after them. A tree with other patches gets a new branch.
+    series="ps4-kit-$(cat "$kit"/gpu/mesa-patches/*.patch | sha1sum | cut -c1-12)"
+    if [ "$(git -C "$mesa" branch --show-current)" != "$series" ]; then
+        set -- git -C "$mesa" -c user.name=ps4-kit -c user.email=ps4-kit@localhost
+        "$@" am --abort 2>/dev/null || true  # an update that was interrupted
+        "$@" switch -q -C "$series.new" mesa-26.0.8
+        "$@" am -q "$kit"/gpu/mesa-patches/*.patch
+        "$@" branch -M "$series"
     fi
     bash "$kit/gpu/build-mesa.sh"
 }
@@ -72,7 +88,12 @@ sources() {
     applied="$src/mgr-nx-deko/.git/mgr-ps4.patch"  # the patch these sources have
     if ! cmp -s "$patch" "$applied"; then
         cd "$src/mgr-nx-deko"
+        # Before anything is touched: does the new patch fit the version it is made for?
+        GIT_INDEX_FILE="$applied.index" git read-tree d4bc16e
+        GIT_INDEX_FILE="$applied.index" git apply --cached --check "$patch"
+        rm "$applied.index"
         old="$(mktemp -d)"
+        trap '' INT TERM HUP  # one patch out, the other in: not to be left halfway
         if [ -f "$applied" ]; then
             git apply --numstat "$applied" | cut -f3 | while read -r f; do
                 [ ! -f "$f" ] || cp -p --parents "$f" "$old"
@@ -80,10 +101,11 @@ sources() {
             git apply --whitespace=nowarn -R "$applied"
             rm "$applied"
         else
-            git switch -q -c ps4 d4bc16e
+            git switch -q ps4 2>/dev/null || git switch -q -c ps4 d4bc16e
         fi
         git apply --whitespace=nowarn "$patch"
         cp "$patch" "$applied"
+        trap - INT TERM HUP
         # What is the same in both patches keeps its date: the next build compiles only what changed.
         (cd "$old" && find . -type f) | while read -r f; do
             ! cmp -s "$old/$f" "$f" || touch -r "$old/$f" "$f"

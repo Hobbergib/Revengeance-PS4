@@ -20,7 +20,7 @@ own licences.
 | AMD FidelityFX Super Resolution 1 (`ffx_a.h`, `ffx_fsr1.h`) | added by the patch, `app/src/renut_engine/gpu/shaders/host/` | MIT (in the files) |
 | [FFmpeg](https://ffmpeg.org) (the XMA and WMA decoders) | `sdk/thirdparty/FFmpeg`, from rexglue-sdk's submodule; `patches/ffmpeg/` is the PS4 configuration | LGPL-2.1-or-later (configured without GPL parts) |
 | The SDK's other libraries (fmt, spdlog, toml++, Dear ImGui, xxHash, SIMDe, glslang, SPIRV-Tools, Vulkan Memory Allocator and the rest) | `sdk/thirdparty`, from rexglue-sdk v0.10.0 (`c94f5eb`) and its submodules | their own licences, listed in upstream's `THIRD_PARTY_NOTICES.md` |
-| ps4-kit (iHaiDeeZ): toolchain setup, runtime, Mesa RADV for the PS4, VideoOut swapchain, crash log, profiler, packaging | [`ps4-kit/`](ps4-kit/README.md), an unchanged copy of part of [ps4-kit](https://github.com/iHaiDeeZ/ps4-kit) | MIT ([`ps4-kit/LICENSE`](ps4-kit/LICENSE)) |
+| ps4-kit (iHaiDeeZ): toolchain setup, runtime, Mesa RADV for the PS4, VideoOut swapchain, crash log, profiler, packaging | [`ps4-kit/`](ps4-kit/README.md), a copy of part of [ps4-kit](https://github.com/iHaiDeeZ/ps4-kit) | MIT ([`ps4-kit/LICENSE`](ps4-kit/LICENSE)) |
 | [Mesa](https://mesa3d.org) RADV | built by ps4-kit | MIT |
 | [OpenOrbis](https://github.com/OpenOrbis) toolchain ([PacBrew](https://github.com/PacBrew)) | build host | GPL-3.0 (tools), the C library under its own licences |
 

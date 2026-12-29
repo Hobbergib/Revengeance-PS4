@@ -41,8 +41,8 @@ def content(*path):
 
 
 class Console:
-    """Stands in for the PS4's FTP server: {path: content}."""
-    files = {}
+    """Stands in for the PS4's FTP server: {path: content}. 'cut' ends the connection in the middle of that file, always."""
+    files, cut = {}, None
 
     def connect(self, host, port, timeout):
         pass
@@ -57,7 +57,20 @@ class Console:
                 line(f"-rw-rw-rw- 1 ps4 ps4 {len(data)} Jan 01 2020 {path.rpartition('/')[2]}")
 
     def storbinary(self, command, f, blocksize):
-        self.files[command[len("STOR "):]] = f.read()
+        data, path = f.read(), command[len("STOR "):]
+        if self.cut and self.cut in path:
+            self.files[path] = data[:1000]
+            raise ConnectionResetError("cut")
+        self.files[path] = data
+
+    def rename(self, old, new):
+        if new in self.files:  # as some servers do
+            raise ftplib.error_perm("550 file exists")
+        self.files[new] = self.files.pop(old)
+
+    def delete(self, path):
+        if self.files.pop(path, None) is None:
+            raise ftplib.error_perm("550 no such file")
 
 
 def upload(source, *more):
@@ -65,6 +78,7 @@ def upload(source, *more):
     spec = importlib.util.spec_from_file_location("upload_data", os.path.join(HERE, "..", "upload-data.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.time.sleep = lambda _: None
     before, real, argv = dict(Console.files), ftplib.FTP, sys.argv
     ftplib.FTP, sys.argv = Console, ["upload-data.py", source, "--host", "ps4", *more]
     try:
@@ -119,6 +133,20 @@ def main():
         else:
             raise AssertionError("sent to the game's folder")
 
+        # An upload that stops halfway leaves no cut-off movie for the port to play, and the next one goes on from there.
+        movie = "/data/MGR/overlay/media/movie/ev0020.usm"
+        for start in {}, {movie: b"an older one"}:
+            Console.files, Console.cut = dict(start), "ev0020"
+            try:
+                upload(out, *overlay)
+            except SystemExit as e:
+                assert "ev0020" in str(e.args[0]), e
+            else:
+                raise AssertionError("said it was sent")
+            assert {p: c for p, c in Console.files.items() if p == movie} == start
+            Console.cut = None
+            assert upload(out, *overlay) == ["ev0020.usm", "title.usm"]
+            assert Console.files[movie] == packed and len(Console.files) == 3, sorted(Console.files)
         # Again with one movie: the others are gone from the folder.
         run(*dumps, "--out", out, "--only", "EV0000")
         assert [n for n in made(out) if n != ps3_movies.MARK] == ["media/movie/ev0000.usm"]
