@@ -78,7 +78,7 @@ MGR_VERSION=00.10 bash scripts/build-mgr.sh pkg
 ```
 
 The package is `out/MGR-v00.10.pkg`. The logs are in `~/mgr-build/logs`. `app` takes the longest: it compiles the
-whole game.
+whole game. Run it in the background and do steps 5 and 6 meanwhile.
 
 ### 5. Prepare one PS3 movie
 
