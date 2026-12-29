@@ -1,5 +1,7 @@
 # Check the two game dumps (for a coding agent on the owner's PC)
 
+If `~/mgr-work/report.md` and `~/mgr-work/mgr-ui-files.zip` exist, this is done: go on with `docs/AGENT-BUILD.md`.
+
 The owner has their own dumps of Metal Gear Rising: an Xbox 360 `.iso` and a PS3 folder. This port is built from the Xbox
 360 version. We want to know:
 

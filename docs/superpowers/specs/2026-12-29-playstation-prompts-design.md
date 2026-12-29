@@ -1,104 +1,102 @@
-# PlayStation button prompts in the MGR-PS4 FPKG: design
+# PS3 icons and PS3 movies in MGR-PS4: design
 
 Status: waiting for approval. Marked **[call]** where I chose something you didn't specify.
 
 ## Intent
 
-MGR-PS4 plays with a DualShock 4 but shows Xbox 360 prompts. The result is an installable FPKG that shows PlayStation
-prompts everywhere the game shows a button, with gameplay and all other assets unchanged. The patching part should be
-reusable by other statically recompiled games.
+MGR-PS4 plays with a DualShock 4 but shows Xbox 360 prompts and the Xbox 360's lower quality movies. The result is an
+installable FPKG that shows the PS3's button icons, plays the PS3's movies when they are on the console, and leaves
+gameplay and everything else as it is. The parts that don't depend on this game should be reusable by other ports.
 
-**Decided by you:** the icons ship inside the FPKG; the art comes from your own PS3 dump, and the target is your own
-Xbox 360 dump; **no icon is redrawn: the PS3's pictures are used exactly as they are.** Users make the patch from their own PS3 dump.
+**Decided by you:** the icons ship inside the FPKG. They come from your own PS3 dump and no icon is redrawn: the PS3's
+pictures are used exactly as they are. The PS3's movies are part of the project. Users make both from their own dumps.
 
-**Done when:** every screen on the test checklist shows the right prompt on your PS4, and removing the patch brings back
-the original icons.
+**Done when:** every screen on the checklist shows the right icon on your PS4, the PS3's movies play from start to end
+with sound, and switching both off gives the original game back.
 
-## What the port does today
+## What we know
 
-- The FPKG holds the program only. The game's data is read from `/data/MGR/game_root`, mostly from
-  `media/data000.cpk` and `media/data001.cpk`.
-- The game's normal and scatter reads both end in one function, `File::ReadSync` (`sdk/src/system/xfile.cpp`).
-- The DualShock 4 driver mapped Options to Start and the touch pad click to Back. The PS4 keeps Share for itself: apps
-  are never told it was pressed.
-- The quick menu opened with L3 + R3, the game's Ripper Mode. **Changed in this version at your request:** holding the
-  touch pad opens the menu, and the touch pad does nothing else. Tapping OPTIONS is Start; holding it is Back **[call]**.
+**From your dumps (`scripts/dumps/`):** 40 movies are in both versions. All 40 have the same length, frame rate, video
+format and sound layout. They differ only in the picture: 1280x720 on the PS3, 1024x576 on the Xbox 360, at about three
+times the bit rate, and they look better.
 
-## Approaches
+**From [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5)**, a PS5 port of the same Xbox 360 game (GPL-3.0, as this
+port). It is built from another version of the program, so its addresses don't fit ours:
 
-| | Trade-off | |
+- Every button icon is in one 128x1024 picture (`ui_core.dtt`, `core.wtb`, texture 1). That port swaps the picture while
+  drawing, and it works. Pictures of a whole controller are in `ui_core`, `ui_option` and `ui_manual`.
+- The game plays larger movies, even 1920x1080, but the memory it sets aside for a movie fits the disc's size. If it is
+  too small, the movie is skipped. That port adds memory when needed.
+
+**In this port:** textures are loaded in one function (`Upload`, `app/src/renut_engine/gpu/render/textures.cpp`), and
+files are opened in one (`NtCreateFile`, `sdk/src/kernel/xboxkrnl/xboxkrnl_io.cpp`).
+
+**Already changed at your request:** holding the touch pad opens the quick menu, and the touch pad does nothing else.
+Tapping OPTIONS is Start; holding it is Back **[call]**. L3 + R3 is Ripper Mode again.
+
+## 1. Icons
+
+| Approach | Trade-off | |
 |---|---|---|
-| Patch the `.cpk` on the console | No rebuild, but changes your game copy and isn't in the FPKG | Used as the first test only |
-| **Small patch in the FPKG, applied as files are read** | Needs one rebuild; game copy untouched; not tied to a renderer | **Picked** |
-| Swap textures in the renderer | Works only with this renderer, and adds a check to every texture | Not used |
+| **Swap the picture when the renderer loads it** | Small, and works on this game in mgr-ps5; the game's files are never touched; needs this renderer | **Picked** |
+| Patch the `.cpk` archives as they are read | Works with any renderer, but archives must be rebuilt and compressed again | Was the plan before the icons turned out to be in one picture |
+| Change the `.cpk` on the console | No rebuild, but it isn't in the FPKG and changes your game copy | Not used |
 
-## Design
+- **On the PC:** a tool takes the PS3's pictures from your dump and saves each one as a `.dds` file, named after a
+  checksum of the Xbox 360 picture it replaces. The compressed picture data is copied, not converted, so nothing is lost.
+- **Which pictures:** a list of names in the repository, made from your `icons.md`. Size, format and mip levels must
+  match, or the tool stops. If single icons sit at other places, whole blocks are copied icon by icon.
+- **Start and Back** get the PS3's START and SELECT icons, unchanged. The README's table says how to press them.
+- **On the PS4:** the files are in the package (`/app0/textures`). When the game loads a picture of the same size and
+  format, its checksum is compared, and a match is drawn from the package's file. **No match, no change:** the original
+  icon stays. One setting in `mgr.toml` turns it off **[call]**.
+- `scripts/build-mgr.sh pkg` adds the files if they exist. They are your game's art: never in the repository.
 
-### 1. Find the prompts (PC, Python)
+## 2. Movies
 
-- Read the UI archives of both dumps, decode every texture to plain pixels, and pair them by archive and texture ID.
-- Pairs that differ are candidates. Text messages are compared the same way, for wording such as "START button".
-- Output: a list of every candidate (size, format, mip levels, transparency) and a side-by-side picture sheet. You
-  confirm the list before anything is replaced.
-- Prompts that turn out to be chosen by game code rather than stored in textures get investigated then (your step 7).
-  Nothing in the code is changed unless the comparison shows it is needed.
+| Approach | Trade-off | |
+|---|---|---|
+| Replace the files in the game's folder | No new package, but the next upload of the game puts the old ones back | Used for the first test |
+| **A folder of their own, used when it is there** | Your game copy stays whole; delete the folder to go back; both sets of movies take space on the console | **Picked** |
+| Inside the FPKG | A huge package to install again at every update | Not used |
 
-### 2. Make the replacements
+- **On the PC:** `scripts/dumps/ps3_movies.py` puts the PS3's movies together. `scripts/upload-data.py` sends them.
+- **On the PS4:** `/data/MGR/overlay` has the same folders as the game. A file in it is opened in place of the game's
+  file of that name **[call]**. The log says so. This knows nothing about movies, so other ports can use it.
+- **Memory:** when the game can't set aside enough memory for a movie, it comes from the system's memory and is given
+  back when the movie ends, as mgr-ps5 does. Built only if the first test shows that 1280x720 needs it.
+- **If they stutter on the PS4:** first a middle bit rate, made on the PC. The PS4's own video chip only as a last
+  resort, because it needs a new player.
 
-- Same size and layout on both consoles: use the PS3 texture as it is. The compressed blocks are only reordered for the
-  Xbox 360's memory layout, so there is no quality loss.
-- Different layout: copy icon by icon into the Xbox texture, leaving all other pixels alone.
-- Start and Back get the PS3's START and SELECT pictures, unchanged. On the PS4, START is OPTIONS tapped and SELECT is
-  OPTIONS held; the README's controls table says so.
-- Size, format, mip levels and transparency always stay those of the Xbox texture. The build stops if they differ.
-- Archive entries that were compressed are stored compressed again **[call]**, so the game loads them the usual way.
+## 3. Later: live cutscenes at 1080p
 
-### 3. The patch file
-
-- It holds only the changed byte ranges of a `.cpk`: the updated table of contents and the new entries, placed after the
-  end of the original file. Plus the original's size and a checksum of the ranges it replaces.
-- The tool can also write a fully patched `.cpk` from the same data, for testing with the FPKG you already have.
-
-### 4. Applying it on the PS4 (SDK, C++)
-
-- At start, after the game folder is mounted and its index saved, patches in the package's `/app0/patches` are matched
-  to their files. A matched file reports its patched size, and reads inside a changed range come from the patch.
-- **If the size or checksum doesn't match, the patch is ignored and the game runs with its original icons.** The log says
-  so. One setting in `mgr.toml` turns patches off **[call]**; no new row in the quick menu.
-- This part knows nothing about MGR or about icons. It lives in the SDK's file layer, so other ReXGlue ports can use it.
-
-### 5. Building the package
-
-- `scripts/build-mgr.sh` gets a `prompts` step (your two dumps in, patch out), and `pkg` includes the patch if it exists.
-- You run the build on your PC with the README's setup. No game art goes into the repository: it is made from your dumps.
+Cutscenes drawn by the console run at 30 frames a second, so there is time to draw them at full 1080p. The port can see
+when one runs. A separate piece of work, after icons and movies.
 
 ## Checking it
 
-- **Here:** the texture conversion must return the original bytes when nothing is changed. Reading through the patch must
-  match the fully patched `.cpk` byte for byte, including reads that cross a boundary.
-- **Here, on your files:** everything outside the replaced entries must be identical to the original.
-- **On your PS4, first:** the patched `.cpk` with your current FPKG. This proves the icons before any rebuild.
-- **On your PS4, last:** the new FPKG with the original `.cpk`, following a checklist: title and pause menus, VR and
-  tutorial messages, Blade Mode, parry and finisher prompts, quick-time events, codec, customise menu, results. Also
-  Ripper Mode with L3 + R3, pause with OPTIONS, the codec with OPTIONS held, and the quick menu with the touch pad held.
+- **Here:** tests with made-up pictures and files for the tools, the checksum, the swap and the folder. The swapped
+  picture must reach the renderer byte for byte as the PS3 has it.
+- **On your files:** your PC's agent runs the tools and looks at every swapped picture.
+- **On your PS4:** title and pause menus, VR and tutorial messages, Blade Mode, parry and finisher prompts, quick-time
+  events, codec, customise menu, results. Ripper Mode with L3 + R3, pause with OPTIONS, the quick menu with the touch
+  pad held. One movie from start to end, then all of them.
 
 ## Not included
 
-- Prompts baked into the `movie_ui` videos. I'll list them if there are any, and we decide then.
-- PS5 icons, a menu switch between icon sets, and any other change to controls or gameplay.
-- Publishing the FPKG or the patch: both contain game art, so they are for your own console. For the same reason no PS3
-  texture or movie goes into the repository, only the tools that take them from a dump **[call]**.
-- The PS3's movies: a separate piece of work, designed once `scripts/dumps/compare_dumps.py` has read both dumps.
-- The PS3's extra graphical effects: they are in the PS3's own program and shaders, and this port is built from the
-  Xbox 360's, so there is nothing to copy over.
+- Prompts baked into movies. I'll list them if there are any, and we decide then.
+- PS4 or PS5 style icons, higher resolution icons, and any other change to controls or gameplay.
+- Publishing the FPKG, the icons or the movies: they hold the game's art. The repository has only the tools **[call]**.
+- The PS3's extra graphical effects: they are in the PS3's own program, and this port is built from the Xbox 360's.
 
 ## Risks
 
-- **No dump has been read yet.** Archive names, layouts and texture IDs on the console versions are unconfirmed.
-- The game may check its archives in a way that rejects a changed table of contents. The first PS4 test shows this.
-- The PS3 and Xbox layouts may differ more than expected, which means more icon-by-icon work.
+- The icon tool has only read made-up files so far. Your agent's run shows whether it reads the real ones.
+- Text that names a button ("Press START") may differ between the versions. `icons.md` lists the files that do.
+- Nobody has confirmed on a console that v00.09 plays movies to the end. The first test starts with the Xbox 360's.
+- 1280x720 at three times the bit rate is more work for the PS4's CPU. The first test shows whether it keeps up.
 
 ## What you get at the end
 
-The tool, the SDK change as a patch on top of `mgr-ps4.patch`, the updated build script, a guide to the whole process,
-and a short note on using it for another recompiled game.
+The tools, the changes in `patches/mgr-ps4.patch`, the build script with both steps, the guide in the README, and a short
+note on using it for another recompiled game.
