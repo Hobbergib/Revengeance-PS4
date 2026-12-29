@@ -102,7 +102,7 @@ reader that `READER=<program> python3 scripts/dumps/test_ps3_icons.py` checks th
 
 ## Code generation
 
-`MGR_FLAVOR=optimised scripts/build-mgr.sh codegen` (the releases since v00.07) gives the generator
+`scripts/build-mgr.sh codegen` (the optimised flavour, the default) gives the generator
 `app/perf_overrides.toml`'s options (guest CR/CTR/XER/reservation, non-volatile and non-argument registers as C++
 locals, no MSR fences, no `lr` stores, modeless FP moves and compares, inline conversions and divisions) and runs the
 flavour's source passes (`pch_no_volatile`, `loop_barriers`, `indirect_calls`, `direct_calls`, `pch_cold_traps`,
@@ -132,8 +132,9 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
 - With Renut, `ConfigureRuntime` clears the SDK's graphics system, so the SDK's own Vulkan presenter is unused.
 - FSR 1 (`app/src/renut_engine/gpu/backend/present.cpp`, `video.cpp`, `shaders/host/fsr_{easu,rcas}_ps.hlsl`): EASU
   upscales the frame into a target of the back buffer's size, RCAS sharpens it onto the back buffer and applies the
-  game's gamma ramp; only when the frame is smaller than its place on screen. `renut_fsr` (on),
-  `renut_fsr_sharpness` (0.2 stops). `ffx_a.h`'s three vector ternaries are `select()` for DXC's `-HV 2021`.
+  game's gamma ramp; only when the frame is smaller than its place on screen. `renut_fsr` (off:
+  the frame is only stretched), `renut_fsr_sharpness` (0.2 stops).
+  `ffx_a.h`'s three vector ternaries are `select()` for DXC's `-HV 2021`.
 - **Model data checks** (`mgr_check_ahead`, on; `render/check_ahead.h`, `app/tests/test_mgr_check_ahead.cpp`). Renut
   keeps converted copies of the vertex and index data and hashes the game's data to see whether a copy is still right:
   once after every kick, on the render thread. Two changes. A hash now serves every kick the game had already queued
@@ -257,7 +258,7 @@ v00.01 to v00.09 are [MGR-PS4](https://github.com/iHaiDeeZ/MGR-PS4)'s. Revengean
 | v00.07 | The rebuilt generator, the PS4's bare macro forms, the unfused multiply-adds: heavy play 47-49 fps at 1080p (game thread 16-21 ms a frame, against 33-35 in v00.05), up to 60 elsewhere |
 | v00.08 | The `[waits]` report, the `[movie]` line on scatter reads, the PC's census counters off (an atomic add per kernel call on one shared counter) |
 | v00.09 | The clock on the TSC: the game ran too fast and the story movies stalled (below) |
-| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. Back moved from the touch pad to holding OPTIONS (`libScePad` does not report Share). The PS3's button pictures and movies, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`). Tried on the PC only |
+| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. Back moved from the touch pad to holding OPTIONS (`libScePad` does not report Share). The PS3's button pictures and movies, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository. Tried on the PC only |
 
 ### The clock (v00.09)
 
@@ -292,7 +293,11 @@ resolution), change one thing, measure again. In this order:
    writes, so that unchanged data is not hashed at all: the renderer has that (`banjo_renut_store_cards`), but the pass
    that marks them (`tools/store_cards.py` in banjo-nx) is not in this tree and `g_banjo_store_cards` is fixed to
    `false`.
-3. **PS4 Pro:** nothing uses its extra speed yet. Needs someone with a Pro to try it.
+3. **Two Mesa patches of the newer [ps4-kit](https://github.com/iHaiDeeZ/ps4-kit)** (MIT; `ps4-kit/` here is an older
+   version). `0032` makes a pipeline switch cheaper for the render thread: its author measured 1.9 to 2.5 us for one on
+   the console before it. `0036` sets the GPU up for all 8 of its render backends; now 4 of them draw, which matters
+   most at 1080p. Its author hasn't tried `0036` on a console yet: it needs a package of its own.
+4. **PS4 Pro:** nothing uses its extra speed yet. Needs someone with a Pro to try it.
 
 Looked at and left out: lower shadow and effect quality or presets (they save GPU time, and the GPU isn't the limit),
 and compiling shaders at build time, caching pipelines and preparing them at start (already there).

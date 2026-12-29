@@ -8,7 +8,7 @@ feels like a real PS4 game:
 - **PlayStation buttons:** the PS3 version's own button pictures and controller screens, in all 7 languages.
 - **Sharper movies:** the PS3 version's, at 1280x720 and about three times the data rate.
 - **A locked 60:** the goal, at 720p first and at 1080p if the PS4 can hold it.
-- **Nothing on top:** no extra menu, no overlay. Ripper Mode is on L3 + R3, as it should be.
+- **Nothing on top:** no extra menu, no overlay, no upscaler. Ripper Mode is on L3 + R3, as it should be.
 
 **Bring your own game.** You need the Xbox 360 version, and the PS3 version for its buttons and movies. No game files are
 in this repository, and there is no package to download: you [build your own](docs/BUILD.md).
@@ -40,8 +40,6 @@ You don't need any. They are in `/data/MGR/mgr.toml`, written on the first start
 | Setting | Default | What it does |
 |---|---|---|
 | `sa2_render_height_handheld`, `sa2_render_height_docked` | 720 | The resolution, always the same one. Set both |
-| `renut_fsr` | true | Sharper scaling from 720p to 1080p (FSR 1) |
-| `renut_fsr_sharpness` | 0.2 | 0.0 is the sharpest, 2.0 the softest |
 | `mgr_check_ahead` | true | Uses spare CPU cores to draw faster. If models flicker, try false |
 | `mgr_frame_counter` | 0 | 1 shows the frame rate, 2 also the times |
 

@@ -69,7 +69,7 @@ The first three make the game's C++ code and its shaders. **Leave them out if yo
 
 ```bash
 bash scripts/build-mgr.sh host
-MGR_FLAVOR=optimised bash scripts/build-mgr.sh codegen
+bash scripts/build-mgr.sh codegen
 bash scripts/build-mgr.sh shaders
 ```
 

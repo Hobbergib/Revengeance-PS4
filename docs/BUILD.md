@@ -11,9 +11,6 @@ console.
   Its `default.xex` must have SHA-1 `2dffd4d46e727d4a64c331d54251c4d9a0a26edf`: no other version works;
 - for PlayStation buttons and the sharper movies: the **PS3** version too, extracted to a folder.
 
-The set-up script also gets **[ps4-kit](https://github.com/iHaiDeeZ/ps4-kit)** by iHaiDeeZ, the PS4 base the port links
-against, at the version it was tested with ([`6a80791`](https://github.com/iHaiDeeZ/ps4-kit/commit/6a80791)).
-
 ## Steps
 
 1. Set up the tools and the sources, from this repository's folder in Ubuntu (WSL or a PC):
@@ -27,8 +24,9 @@ against, at the version it was tested with ([`6a80791`](https://github.com/iHaiD
    ```
 
    The first command installs clang 21 (from [apt.llvm.org](https://apt.llvm.org)), the build tools and the
-   [PacBrew](https://github.com/PacBrew) OpenOrbis toolchain. The second gets ps4-kit and builds its libraries, and gets
-   the port's sources with this repository's patch. **On another Linux**, use an Ubuntu container (below).
+   [PacBrew](https://github.com/PacBrew) OpenOrbis toolchain. The second builds the libraries of
+   [ps4-kit](../ps4-kit/README.md) and gets the port's sources with this repository's patch. **On another Linux**, use an
+   Ubuntu container (below).
 
 2. Extract your disc into `~/mgr-build/game` with upstream's extractor (or any tool that leaves `default.xex` and
    `media/` there):
@@ -44,7 +42,7 @@ against, at the version it was tested with ([`6a80791`](https://github.com/iHaiD
 
    ```bash
    bash scripts/build-mgr.sh host
-   MGR_FLAVOR=optimised bash scripts/build-mgr.sh codegen
+   bash scripts/build-mgr.sh codegen
    bash scripts/build-mgr.sh shaders
    bash scripts/build-mgr.sh app
    MGR_VERSION=00.12 bash scripts/build-mgr.sh pkg

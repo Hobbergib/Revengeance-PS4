@@ -87,7 +87,7 @@ index f7c3be9..ee8d806 100644
      target_compile_options(sa2 PRIVATE -ffp-contract=off -fno-strict-aliasing)
  endif()
 diff --git a/app/mgr_src/mgr_main.cpp b/app/mgr_src/mgr_main.cpp
-index c742579..567601c 100644
+index c742579..88fcefe 100644
 --- a/app/mgr_src/mgr_main.cpp
 +++ b/app/mgr_src/mgr_main.cpp
 @@ -37,6 +37,10 @@ REXCVAR_DEFINE_BOOL(mgr_shared_input, true, "MGR input",
@@ -101,7 +101,7 @@ index c742579..567601c 100644
  #if defined(MGR_RENUT_RENDERER)
  #include "renut_engine/gpu/banjo_renut_select.h"
  #include "renut_engine/gpu/overlay/app_integration.h"
-@@ -179,6 +183,30 @@ class MgrApp : public rex::ReXApp {
+@@ -179,6 +183,28 @@ class MgrApp : public rex::ReXApp {
      return std::unique_ptr<MgrApp>(new MgrApp(ctx, "mgr", PPCImageConfig));
    }
  
@@ -117,10 +117,8 @@ index c742579..567601c 100644
 +#sa2_render_height_handheld = 1080
 +#sa2_render_height_docked = 1080
 +
-+# Below 1080 the picture is scaled to the TV with AMD FSR 1. Its sharpness: 0.0 = the most, 2.0 = the least.
-+#renut_fsr_sharpness = 0.2
-+# Plain scaling instead of FSR 1:
-+#renut_fsr = false
++# At 720 the picture is only stretched to the TV's 1080p. AMD FSR 1 instead: sharper, but it takes GPU time.
++#renut_fsr = true
 +
 +# For developers: a frame counter (1 = frames a second, 2 = with the times), and a CPU profile of the next 8 seconds
 +# in the profiles folder whenever the touch pad is held.
@@ -132,12 +130,12 @@ index c742579..567601c 100644
    std::string_view BuiltInConfig() const override {
  #if defined(MGR_RENUT_RENDERER)
      return "sa2_renderer = \"renut\"\n"
-@@ -192,7 +220,15 @@ class MgrApp : public rex::ReXApp {
+@@ -192,7 +218,15 @@ class MgrApp : public rex::ReXApp {
  #endif
             "input_xbox_layout = true\nmgr_shared_input = true\n"
             "sa2_renut_msaa = 0\nswitch_profile_report = false\nswitch_profile_stacks = false\n"
 +#if REX_PLATFORM_PS4
-+           // mgr-ps4: the game's own 1280x720, scaled to the TV's 1080p by FSR 1 (renut_fsr). 1080 here draws it at the
++           // mgr-ps4: the game's own 1280x720, stretched to the TV's 1080p. 1080 here draws it at the
 +           // TV's size: not the default until it has held 60 fps in heavy fights on a console.
 +           "sa2_render_height_handheld = 720\nsa2_render_height_docked = 720\n"
 +           // The user's PS3 movies, if they are there, and the PS3's icons, if the package was built with them.
@@ -148,7 +146,7 @@ index c742579..567601c 100644
  #elif REX_PLATFORM_SWITCH
      // Performance baseline; explicit mgr.toml values still override these.
      return "sa2_renderer_native = true\ninput_xbox_layout = true\n"
-@@ -212,7 +248,7 @@ class MgrApp : public rex::ReXApp {
+@@ -212,7 +246,7 @@ class MgrApp : public rex::ReXApp {
      REXLOG_INFO("[mgr-deko] MGR reNut D3D renderer; upstream SA2 adf3a4eee524; built {} {}",
                  __DATE__, __TIME__);
  #endif
@@ -157,7 +155,7 @@ index c742579..567601c 100644
      if (!rex::cvar::HasNonDefaultValue("gpu_plugin")) {
        rex::cvar::SetFlagByName("gpu_plugin", "xenos");
      }
-@@ -359,6 +395,13 @@ class MgrApp : public rex::ReXApp {
+@@ -359,6 +393,13 @@ class MgrApp : public rex::ReXApp {
    }
  #endif
  
@@ -171,7 +169,7 @@ index c742579..567601c 100644
    void OnPostLaunchModule(rex::system::XThread* thread) override {
      if (thread && banjo::renut_gpu::Active()) {
        // MGR indexes its five-way job scheduler by the guest PCR's logical CPU.
-@@ -497,6 +540,10 @@ class MgrApp : public rex::ReXApp {
+@@ -497,6 +538,10 @@ class MgrApp : public rex::ReXApp {
    std::atomic<bool> prewarm_stop_{false};
    bool closing_ = false;
  #endif
@@ -430,7 +428,7 @@ index 1e805be..cc0a9d5 100644
  
  // banjo-nx: the Switch has one window, libnx's default NWindow, which plume's VK_NN_vi_surface takes.
 diff --git a/app/src/renut_engine/gpu/backend/present.cpp b/app/src/renut_engine/gpu/backend/present.cpp
-index 0340b26..97b3da0 100644
+index 0340b26..9f7a5ef 100644
 --- a/app/src/renut_engine/gpu/backend/present.cpp
 +++ b/app/src/renut_engine/gpu/backend/present.cpp
 @@ -7,6 +7,7 @@
@@ -441,24 +439,25 @@ index 0340b26..97b3da0 100644
  #include <condition_variable>
  #include <cstdlib>
  #include <cstring>
-@@ -56,6 +57,16 @@ REXCVAR_DEFINE_BOOL(sa2_renut_gamma_ramp, true, "SA2/Renderer",
+@@ -56,6 +57,17 @@ REXCVAR_DEFINE_BOOL(sa2_renut_gamma_ramp, true, "SA2/Renderer",
                      "Renut's renderer: apply the game's display gamma ramp at scan-out, as the Xbox 360's display "
                      "controller, the emulated GPU and the native renderer do (off: the frame as rendered, lighter)");
  
-+// mgr-ps4 (2026-11-04, the user's request: "upscaling fsr"): AMD FidelityFX Super Resolution 1 at the scan-out. When
++// mgr-ps4 (2026-11-04): AMD FidelityFX Super Resolution 1 at the scan-out, off by default (2026-12-29: the frame is
++// only stretched, and the pass's GPU time goes to the game). When it is on and
 +// the frame is smaller than its place on the screen (the render resolution under the output's), EASU upscales it into a
 +// target of that size and RCAS sharpens it onto the back buffer, the gamma ramp after it; otherwise, and without the
 +// pipelines (deko3d), the present scales it bilinearly as before. About 1 ms of the PS4's GPU at 1920x1080.
-+REXCVAR_DEFINE_BOOL(renut_fsr, true, "Nuts&Bolts/Graphics",
++REXCVAR_DEFINE_BOOL(renut_fsr, false, "Nuts&Bolts/Graphics",
 +                    "Upscale the frame to the screen with AMD FidelityFX Super Resolution 1 (EASU + RCAS) when the "
-+                    "render resolution is under the output's; off: bilinear scaling");
++                    "render resolution is under the output's; off (the default): bilinear scaling");
 +REXCVAR_DEFINE_DOUBLE(renut_fsr_sharpness, 0.2, "Nuts&Bolts/Graphics",
 +                      "renut_fsr's sharpening (RCAS) in stops, 0 to 2: 0 = the most, each stop halves it");
 +
  REXCVAR_DEFINE_BOOL(renut_vsync, true, "Nuts&Bolts/Graphics",
                      "Show each frame at the display's refresh: no tearing, and the game runs at "
                      "the refresh rate (frame_cap then only limits below it). Off shows frames at "
-@@ -207,45 +218,165 @@ void UpdateGammaRampLocked(VideoState &s) {
+@@ -207,45 +219,165 @@ void UpdateGammaRampLocked(VideoState &s) {
    g.uploaded = version;
  }
  
@@ -647,7 +646,7 @@ index 0340b26..97b3da0 100644
    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
    cmd->drawInstanced(3, 1, 0, 0);
  }
-@@ -460,23 +591,31 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
+@@ -460,23 +592,31 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
    const uint32_t out_w = s.swap_chain->getWidth();
    const uint32_t out_h = s.swap_chain->getHeight();
  
@@ -10441,7 +10440,7 @@ index 06dcabb..d315394 100644
        if (switch_driver->Setup() == X_STATUS_SUCCESS) {
 diff --git a/sdk/src/input/ps4/ps4_input_driver.cpp b/sdk/src/input/ps4/ps4_input_driver.cpp
 new file mode 100644
-index 0000000..379c4ca
+index 0000000..697b73b
 --- /dev/null
 +++ b/sdk/src/input/ps4/ps4_input_driver.cpp
 @@ -0,0 +1,395 @@
@@ -10452,8 +10451,8 @@ index 0000000..379c4ca
 + * Slot i is the i-th signed-in user's pad; users who sign in (or out) later are picked up at the
 + * next enumeration. The DualShock 4's face buttons sit where the 360 pad's do (Cross = A,
 + * Circle = B, Square = X, Triangle = Y), Options is START when tapped and BACK when held
-+ * (OptionsButton), L2/R2 the analog triggers. The touch pad is not the game's: it opens the port's
-+ * menu (rex/ui/ps4_imgui_input.h). Keystrokes (XInputGetKeystroke) follow the PC's SDL driver.
++ * (OptionsButton), L2/R2 the analog triggers. The touch pad is not passed to the game. Keystrokes
++ * (XInputGetKeystroke) follow the PC's SDL driver.
 + *
 + * @license     BSD 3-Clause License
 + *              See LICENSE file in the project root for full license text.

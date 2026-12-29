@@ -25,7 +25,7 @@
 #   ~/mgr-build/shaders           the shader containers and the SPIR-V cache (game data: never distribute)
 #
 # A second tree for an A/B build (2026-11-04, the optimised codegen): MGR_SRC=<a copy of the checkout>,
-# MGR_APP_BUILD=<its build folder>; MGR_FLAVOR=optimised for the codegen step (default: classic).
+# MGR_APP_BUILD=<its build folder>; MGR_FLAVOR=classic for the codegen step (default: optimised).
 set -euo pipefail
 source "$HOME/ps4-kit/toolchain/env.sh"
 MGR="$HOME/mgr-build"
@@ -102,15 +102,16 @@ host)
     echo "host tools built"
     ;;
 codegen)
-    # tools/codegen.ps1 -Flavor classic, on Linux: the generator's own x86-64 output, no post-codegen pass but the
-    # MGR jump-table repair (tools/post_codegen.py: mgr_repair_branches.py). The optimised flavour's AArch64 passes
+    # tools/codegen.ps1, on Linux. The optimised flavour, the default, is the fast one. MGR_FLAVOR=classic is the
+    # generator's own x86-64 output, with no post-codegen pass but the MGR jump-table repair (tools/post_codegen.py:
+    # mgr_repair_branches.py), to look for a fault in the optimised one. The optimised flavour's AArch64 passes
     # (pch_neon_shuffles, vec_byteswap, guest_cas) are not used: the PS4 port is a full x86-64 conversion.
     REXGLUE="$SRC/sdk/out/linux-amd64/rexglue"
     [ -x "$REXGLUE" ] || { echo "no $REXGLUE: run '$0 host' first" >&2; exit 1; }
     [ -f "$GAME/default.xex" ] || { echo "no $GAME/default.xex (extract your disc there)" >&2; exit 1; }
     mkdir -p "$SRC/assets" "$SRC/out"
     ln -sfn "$GAME" "$SRC/assets/game_root"
-    FLAVOR="${MGR_FLAVOR:-classic}"
+    FLAVOR="${MGR_FLAVOR:-optimised}"
     if [ "$FLAVOR" = optimised ]; then
         # The optimised flavour's generator options (app/perf_overrides.toml: guest registers as C++ locals, no MSR
         # fences, inline conversions...), which only change how the C++ is written, and its source passes; not its
