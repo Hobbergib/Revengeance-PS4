@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
-"""Makes the PS3's button icons ready for the port, from your own Metal Gear Rising dumps.
+"""Makes PlayStation button icons ready for the port, from your own Metal Gear Rising dumps.
 
     python3 ps3_icons.py --xbox ~/mgr-build/game --ps3 "/path/to/your PS3 folder" --out ~/mgr-build/patches
 
 Give it the two EXTRACTED game folders (not .iso files). It reads them and changes nothing in them. In the --out folder
 it writes media/data000.cpk.rxpatch: the menus that show buttons, with the PS3's pictures and layouts, exactly as they
-are on the PS3's disc. scripts/build-mgr.sh pkg puts that folder into the package.
+are on the PS3's disc. Only what the PS4's controller doesn't have is this project's own (art/): a DualShock 4 in place
+of the PS3's controller, and the touch pad in place of SELECT. scripts/build-mgr.sh pkg puts that folder into the
+package.
 
 The file is game art from your discs: use it for your own console, don't publish it, nor a package with it. It takes a
 minute or two and needs Python 3.8 or newer, nothing else.
 """
 import argparse
+import functools
 import multiprocessing
 import os
 import re
 import struct
 import sys
+import zlib
 
 import collect_ui
 import compare_ui
@@ -25,6 +29,14 @@ import cpk_patch
 # layouts (.uid) and the icons' places (.uvd), one with the pictures (.wtb).
 MENUS = re.compile(r"(?:^|/)(ui_(?:core|option|manual)(?:_[a-z]+)?)\.(dat|dtt)$", re.IGNORECASE)
 LAYOUTS = (".uid", ".uvd")
+
+# This project's own pictures, by the texture's number: the file, its place in pixels (whole 4x4 blocks), and the CRC-32
+# of the PS3's blocks there. With any other picture in that place, the PS3's stays.
+ART = {0x0DCD0E51: [("controller.png", 0, 0, 0xCE4C652B)],
+       0x482B024D: [("controller.png", 0, 0, 0xCE4C652B)],
+       0x57266787: [("controller-options.png", 0, 0, 0x3C356DCC)],
+       0x79C096FA: [("touch-pad.png", 192, 204, 0xFCE5A328), ("touch-pad.png", 56, 256, 0xFCE5A328)]}
+ART_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "art")
 
 
 class NotAsExpected(cpk_patch.PatchError):
@@ -49,6 +61,86 @@ def dat_replace(archive, new):
     return bytes(out) + bytes(-len(out) % 0x1000)
 
 
+def read_png(data):
+    """(width, height, pixels) of a PNG file with 8 bits each of red, green, blue and alpha."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[24:29] != b"\x08\x06\0\0\0":
+        raise NotAsExpected("a picture of art/ is not a plain PNG file with 8-bit RGBA colors")
+    width, height = struct.unpack_from(">II", data, 16)
+    at, packed = 8, b""
+    while at < len(data):
+        size, kind = struct.unpack_from(">I4s", data, at)
+        packed += data[at + 8:at + 8 + size] if kind == b"IDAT" else b""
+        at += size + 12
+    stored, pixels, line = zlib.decompress(packed), bytearray(), 4 * width
+    last = bytes(line)
+    for start in range(0, height * (line + 1), line + 1):
+        way, row = stored[start], bytearray(stored[start + 1:start + 1 + line])
+        for i in range(line):
+            a, b, c = row[i - 4] if i > 3 else 0, last[i], last[i - 4] if i > 3 else 0
+            if way == 4:
+                near = min((abs(b - c), 0, a), (abs(a - c), 1, b), (abs(a + b - 2 * c), 2, c))[2]
+            else:
+                near = (0, a, b, (a + b) // 2)[way]
+            row[i] = row[i] + near & 255
+        pixels += row
+        last = row
+    return width, height, bytes(pixels)
+
+
+def dxt5(width, height, pixels):
+    """RGBA pixels as DXT5 blocks in the PC's byte order. Clear pixels don't count for the colors."""
+    out = bytearray()
+    for y in range(0, height, 4):
+        for x in range(0, width, 4):
+            cell = [pixels[4 * (width * (y + i // 4) + x + i % 4):][:4] for i in range(16)]
+            alphas = [p[3] for p in cell]
+            high, low = max(alphas), min(alphas)
+            if not high:
+                out += bytes(16)
+                continue
+            steps = 0
+            for i, alpha in enumerate(alphas):  # 0 is the high end, 1 the low one, 2 to 7 lie between
+                step = round(7 * (high - alpha) / (high - low)) if high > low else 0
+                steps |= {0: 0, 7: 1}.get(step, step + 1) << 3 * i
+            seen = [p for p in cell if p[3]]
+            middle = [sum(p[k] * p[3] for p in seen) / sum(p[3] for p in seen) for k in range(3)]
+            one = max(seen, key=lambda p: sum((p[k] - middle[k]) ** 2 for k in range(3)) * p[3])
+            two = max(seen, key=lambda p: sum((p[k] - one[k]) ** 2 for k in range(3)) * p[3])
+            ends = [round(p[0] * 31 / 255) << 11 | round(p[1] * 63 / 255) << 5 | round(p[2] * 31 / 255)
+                    for p in (one, two)]
+            span = [q - p for p, q in zip(one[:3], two[:3])]
+            length, picks = sum(d * d for d in span), 0
+            for i, p in enumerate(cell):
+                along = sum((p[k] - one[k]) * span[k] for k in range(3)) / length if length and p[3] else 0
+                picks |= (0, 2, 3, 1)[round(3 * min(max(along, 0), 1))] << 2 * i
+            out += bytes((high, low)) + steps.to_bytes(6, "little") + struct.pack("<HHI", *ends, picks)
+    return bytes(out)
+
+
+@functools.lru_cache(None)
+def art(path):
+    with open(path, "rb") as f:
+        width, height, pixels = read_png(f.read())
+    return width, height, dxt5(width, height, pixels)
+
+
+def draw_art(texture):
+    """Puts this project's pictures into a texture of the PS3. Returns a note for each one that doesn't belong there."""
+    notes = []
+    for name, x, y, crc in ART.get(texture.ident, ()):
+        width, height, blocks = art(os.path.join(ART_FOLDER, name))
+        rows = [((y // 4 + row) * texture.wide + x // 4) * 16 for row in range(height // 4)]
+        if (texture.problem or texture.kind != "DXT5" or x + width > texture.width or y + height > texture.height
+                or zlib.crc32(b"".join(texture.data[at:at + 4 * width] for at in rows)) != crc):
+            notes.append(f"art/{name} is not for this disc's picture, which stays the PS3's")
+            continue
+        data = bytearray(texture.data)
+        for row, at in enumerate(rows):
+            data[at:at + 4 * width] = blocks[4 * width * row:4 * width * (row + 1)]
+        texture.data = bytes(data)
+    return notes
+
+
 def _to_xbox(old, new):
     """The Xbox 360's header and pixels of the picture 'new', which takes the place of 'old'."""
     header = bytearray(bytes.fromhex(old.header))
@@ -65,14 +157,18 @@ def _to_xbox(old, new):
     return bytes(header), bytes(pixels)
 
 
-def wtb_with_ps3(xbox, ps3):
-    """The Xbox 360's texture file with the PS3's pictures where they look different."""
+def wtb_with_ps3(xbox, ps3, notes=None):
+    """The Xbox 360's texture file with the PS3's pictures, and this project's, where they look different."""
     try:
         ours, theirs = compare_ui.wtb_textures(xbox, "xbox"), compare_ui.wtb_textures(ps3, "ps3")
     except compare_ui.FormatError as e:
         raise NotAsExpected(f"the PS3's or the Xbox 360's textures can't be read: {e}")
     if len(ours) != len(theirs):
         raise NotAsExpected(f"{len(ours)} textures on the Xbox 360 but {len(theirs)} on the PS3")
+    for new in theirs:
+        said = draw_art(new)
+        if notes is not None:
+            notes += said
     count, offsets, sizes, _flags, _idents, infos = struct.unpack_from(">6I", xbox, 8)
     out = bytearray(xbox[:struct.unpack_from(">I", xbox, offsets)[0]])
     for i, (old, new) in enumerate(zip(ours, theirs)):
@@ -114,7 +210,7 @@ def convert(job):
                 if other is None:
                     raise NotAsExpected(f"{name} is not on the PS3")
                 if name.lower().endswith(".wtb"):
-                    new[name] = wtb_with_ps3(content, other)
+                    new[name] = wtb_with_ps3(content, other, notes)
                 elif name.lower().endswith(LAYOUTS):
                     new[name] = other
                 elif content != other:

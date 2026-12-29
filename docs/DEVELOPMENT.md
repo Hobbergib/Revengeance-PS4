@@ -63,7 +63,7 @@ assembly, fault decoding, NEON) is carried over.
 | `threading_posix.cpp` (PS4 branches) | `pthread_suspend_np`/`pthread_resume_np` for suspension; user APCs queued for alertable points (no signals: they froze earlier ports inside libkernel waits); thread stacks from direct memory (`ps4_stack`, a 16 KB guard page under each, a pool of 8); no robust mutexes |
 | `sdk/src/core/clock_posix.cpp` (PS4 branch) | host ticks = the TSC (`sceKernelGetTscFrequency` + `rdtsc`) |
 | `sdk/src/audio/ps4/ps4_audio_system.cpp` | one `sceAudioOut` port, 48 kHz float stereo, 256-sample grain (one 360 audio frame), paced by the blocking output; 5.1 folded with the SDK's `StereoFold`; `audio_mute` |
-| `sdk/src/input/ps4/ps4_input_driver.cpp` | DS4 through `scePad`, slot n = the n-th signed-in user; Options tapped is Start (sent when it is released), held for 0.4 s Back; the touch pad is not passed to the game; rumble; the SDL driver's keystroke logic |
+| `sdk/src/input/ps4/ps4_input_driver.cpp` | DS4 through `scePad`, slot n = the n-th signed-in user; Options is Start, pressing the touch pad Back (not with `mgr_profile_button`, which uses it); Share can't be read, the console keeps it; rumble; the SDL driver's keystroke logic |
 | `sdk/include/rex/ui/ps4_imgui_input.h` | the DS4 for the SDK's ImGui (Cross accepts, Circle goes back); the game gets a neutral pad while a window has the navigation focus. No window of this port takes it |
 | `sdk/src/filesystem/file_patch.{h,cpp}`, `devices/host_path_*.cpp` | the user's PS3 movies and icons in front of the game's own files (["Changed files"](#changed-files)); on every platform |
 | `sdk/src/filesystem/entry.cpp` | a file the game marks for deletion goes with its last close (`Entry::SetForDeletion`): that is how it deletes a save, and upstream only kept the mark; on every platform |
@@ -196,9 +196,12 @@ here: the Xbox 360's `core0005.uid` has the PS3's size for the controller.
 
 `ps3_icons.py` takes the PS3's `.uvd` and `.uid` as they are and writes the PS3's pictures the Xbox 360's way: blocks in
 32x32 tiles, bytes swapped in pairs, a D3D texture header with the new size and pitch. Pictures that look the same on
-both stay the Xbox 360's. The new archives go uncompressed behind the end of `data000.cpk`, whose index points to them
-(181 of its 3163 files are stored that way on the disc). With the menu files of one pair of dumps, all 42 archives
-(three menus, seven languages) read back equal to the PS3's, byte for byte.
+both stay the Xbox 360's. The PS4's controller has no SELECT, and the controller pictures show the PS3's: over those, in
+the PS3's texture, it puts the pictures of `scripts/dumps/art/` as DXT5 blocks, but only where the PS3's blocks have the
+CRC-32 they were drawn for. `art/draw.py` draws them; nothing in them comes from the game. The new archives go
+uncompressed behind the end of `data000.cpk`, whose index points to them (181 of its 3163 files are stored that way on
+the disc). With the menu files of one pair of dumps, all 42 archives (three menus, seven languages) read back equal to
+the PS3's, byte for byte, but for those 35 places.
 
 The texture containers' layout comes from Kerilk's [noesis_bayonetta_pc](https://github.com/Kerilk/noesis_bayonetta_pc)
 (MIT) and [bayonetta_tools](https://github.com/Kerilk/bayonetta_tools) (BSD-2-Clause), the facts about icons and movies
@@ -240,9 +243,10 @@ from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of
   guest thread waiting 2 s or more.
 - `[clock]`: once, the host tick rate and what `clock_getres` says; every period, the guest time against real time
   (`1.000x` when right).
-- The CPU profile (`mgr_profile_button = true` in `mgr.toml`, then hold the touch pad): ps4-kit's burst profiler samples
-  every thread for 8 s into `/data/MGR/profiles/profile_<n>.txt`, numbered per session (each session's first overwrites
-  `profile_1.txt`). `ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/vXX.YY.elf` names the functions.
+- The CPU profile (`mgr_profile_button = true` in `mgr.toml`, then hold the touch pad, which is not Back then):
+  ps4-kit's burst profiler samples every thread for 8 s into `/data/MGR/profiles/profile_<n>.txt`, numbered per session
+  (each session's first overwrites `profile_1.txt`). `ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/vXX.YY.elf`
+  names the functions.
 
 ## History
 
@@ -259,7 +263,7 @@ v00.01 to v00.09 are [MGR-PS4](https://github.com/iHaiDeeZ/MGR-PS4)'s. Revengean
 | v00.07 | The rebuilt generator, the PS4's bare macro forms, the unfused multiply-adds: heavy play 47-49 fps at 1080p (game thread 16-21 ms a frame, against 33-35 in v00.05), up to 60 elsewhere |
 | v00.08 | The `[waits]` report, the `[movie]` line on scatter reads, the PC's census counters off (an atomic add per kernel call on one shared counter) |
 | v00.09 | The clock on the TSC: the game ran too fast and the story movies stalled (below) |
-| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. Back moved from the touch pad to holding OPTIONS (`libScePad` does not report Share). The PS3's button pictures and movies, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Deleting a save works. Tried on the PC only, where those two patches aren't used; the save not yet with the real game |
+| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. The PS3's button pictures and movies, with a DualShock 4 and a touch pad icon drawn for this port, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Deleting a save works. Tried on the PC only, where those two patches aren't used; the save not yet with the real game |
 
 ### The clock (v00.09)
 

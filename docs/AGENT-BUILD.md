@@ -60,7 +60,8 @@ python3 scripts/dumps/ps3_icons.py --xbox ~/mgr-build/game --ps3 "$PS3" --out ~/
 
 It should name 21 menus (`ui_core`, `ui_manual` and `ui_option`, each in seven languages), each with "the PS3's pictures
 and layouts", and write one file of about 15 MB, `~/mgr-build/patches/media/data000.cpk.rxpatch`. Report any menu that
-"stays as it is" with its reason. The next step puts the file into the package.
+"stays as it is" with its reason, and any note about a picture of `art/`: those are this port's DualShock 4 and touch
+pad, new in `v00.14`. The next step puts the file into the package.
 
 ### 4. Build both packages
 
@@ -143,7 +144,9 @@ A window opens, and the log is `~/mgr-build/pc/run.log`. The keys are at the top
 The owner starts a new game and checks:
 
 - Does it reach the title screen, the menus and the first fight?
-- Are the buttons PlayStation's, and is every label in its place on the controller screen in the options?
+- Are the buttons PlayStation's, is a DualShock 4 on the controller screen in the options, and is every label in its
+  place there?
+- Does Tab open the codec (a controller's touch pad too), and does the game show a touch pad where it names that button?
 - Does the first movie play to its end? The log must say `[overlay]` with the number of the PS3's movies.
 
 If a movie stops the game, start it with `--vfs_overlay=none` for the Xbox 360's movies, and with `--vfs_patches=none`
@@ -196,9 +199,10 @@ The owner installs `MGR-v00.14.pkg` with GoldHEN's Package Installer, starts it 
 
 - Does it start, and does the first movie of a new game play to its end?
 - Are the buttons PlayStation's, in the menus and in the game (the quick-time events, Blade Mode)? Does the controller
-  screen in the options look right: every label at its button, nothing missing or in the wrong place?
-- Does tapping OPTIONS pause the game? Does holding it open the codec?
-- Does L3 + R3 start Ripper Mode? Does the touch pad do nothing?
+  screen in the options look right: a DualShock 4, every label in its place, nothing missing?
+- Does OPTIONS pause the game at once? Does pressing the touch pad open the codec, and does the game show a touch pad
+  where it names that button?
+- Does L3 + R3 start Ripper Mode?
 - Does saving, loading and deleting a save work, also after the next start?
 - Is the picture whole, in the menus and in the game? This version uses all 8 of the PS4's render backends, and nobody has
   seen that on a console with this driver yet. If parts are missing, striped or flicker, or the screen stays black, set
@@ -233,8 +237,8 @@ package. The third time of the `[pace]` lines, the GPU's, is the one to compare.
 fine.
 
 Last, for the slowest 720 round: set `mgr_profile_button = true` in `mgr.toml`, start the game, and hold the touch pad
-in the same fight. Get the profile from `/data/MGR/profiles/` and name its functions with
-`python3 ~/ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/v00.14.elf PROFILE_FILE` (`v00.14-lto.elf` for the LTO
+in the same fight (it doesn't open the codec then). Get the profile from `/data/MGR/profiles/` and name its functions
+with `python3 ~/ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/v00.14.elf PROFILE_FILE` (`v00.14-lto.elf` for the LTO
 package). Report the busiest threads and their functions. Then set it back to `false`.
 
 ### C. The PS3's movies

@@ -7,7 +7,7 @@
 # from ~/mgr-build/ps3-movies. Saves, settings and the log (run.log) go to ~/mgr-build/pc. It needs a desktop: start it
 # outside the build container.
 #
-# A controller works too (Share or Create = Back). The keyboard: WASD = left stick, arrows = right stick,
+# A controller works too (Share, Create or the touch pad = Back). The keyboard: WASD = left stick, arrows = right stick,
 # Shift + arrows = D-pad, Space = Cross, Backspace = Circle, L = Square, P = Triangle, 1 and 3 = L1 and R1,
 # Q and E = L2 and R2, F and K = L3 and R3, Enter = Start, Tab = Back.
 set -euo pipefail

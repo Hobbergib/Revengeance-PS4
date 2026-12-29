@@ -87,7 +87,7 @@ index f7c3be9..ee8d806 100644
      target_compile_options(sa2 PRIVATE -ffp-contract=off -fno-strict-aliasing)
  endif()
 diff --git a/app/mgr_src/mgr_main.cpp b/app/mgr_src/mgr_main.cpp
-index c742579..87f5735 100644
+index c742579..2018a78 100644
 --- a/app/mgr_src/mgr_main.cpp
 +++ b/app/mgr_src/mgr_main.cpp
 @@ -37,6 +37,10 @@ REXCVAR_DEFINE_BOOL(mgr_shared_input, true, "MGR input",
@@ -125,7 +125,7 @@ index c742579..87f5735 100644
 +#mgr_gpu_all_backends = false
 +
 +# For developers: a frame counter (1 = frames a second, 2 = with the times), and a CPU profile of the next 8 seconds
-+# in the profiles folder whenever the touch pad is held.
++# in the profiles folder whenever the touch pad is held (it no longer opens the codec then).
 +#mgr_frame_counter = 2
 +#mgr_profile_button = true
 +)";
@@ -206,10 +206,10 @@ index 0000000..11f6823
 +}
 diff --git a/app/mgr_src/mgr_ps4_dev.cpp b/app/mgr_src/mgr_ps4_dev.cpp
 new file mode 100644
-index 0000000..10c3236
+index 0000000..f698cf9
 --- /dev/null
 +++ b/app/mgr_src/mgr_ps4_dev.cpp
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,106 @@
 +// Metal Gear Rising on the PS4: the developers' frame counter (top-left corner) and CPU profile. The port has no menu:
 +// its settings are in mgr.toml, and with these two off, as they are by default, nothing here exists. Neither takes the
 +// pad from the game. The SDK's ImGui draws the counter in Renut's overlay, over every presented frame.
@@ -221,6 +221,7 @@ index 0000000..10c3236
 +#include <ps4_kit_diag.h>
 +
 +#include <rex/cvar.h>
++#include <rex/input/ps4/ps4_input_driver.h>
 +#include <rex/logging.h>
 +
 +#include "renut_engine/perf/frame_stats.h"
@@ -232,7 +233,7 @@ index 0000000..10c3236
 +    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 +REXCVAR_DEFINE_BOOL(mgr_profile_button, false, "MGR",
 +                    "PS4, for developers: holding the touch pad records a CPU profile of the next 8 seconds, to "
-+                    "profiles/ in the data folder")
++                    "profiles/ in the data folder, and no longer opens the codec")
 +    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 +
 +namespace mgr::ps4 {
@@ -308,6 +309,8 @@ index 0000000..10c3236
 +}  // namespace
 +
 +std::unique_ptr<rex::ui::ImGuiDialog> CreateDevOverlay(rex::ui::ImGuiDrawer* drawer) {
++  // Holding it for a profile would open the codec over what is measured.
++  rex::input::ps4::PS4InputDriver::touch_pad_is_back = !REXCVAR_GET(mgr_profile_button);
 +  if (REXCVAR_GET(mgr_frame_counter) <= 0 && !REXCVAR_GET(mgr_profile_button)) return nullptr;
 +  return std::make_unique<DevOverlay>(drawer);
 +}
@@ -315,7 +318,7 @@ index 0000000..10c3236
 +}  // namespace mgr::ps4
 diff --git a/app/mgr_src/mgr_ps4_dev.h b/app/mgr_src/mgr_ps4_dev.h
 new file mode 100644
-index 0000000..5507972
+index 0000000..4d1bcf3
 --- /dev/null
 +++ b/app/mgr_src/mgr_ps4_dev.h
 @@ -0,0 +1,15 @@
@@ -330,7 +333,7 @@ index 0000000..5507972
 +namespace mgr::ps4 {
 +
 +// The frame counter and the CPU profile's button, for the whole session. Null unless mgr_frame_counter or
-+// mgr_profile_button is on in mgr.toml: then nothing of the port is drawn and the touch pad does nothing.
++// mgr_profile_button is on in mgr.toml: then nothing of the port is drawn and the touch pad only opens the codec.
 +std::unique_ptr<rex::ui::ImGuiDialog> CreateDevOverlay(rex::ui::ImGuiDrawer* drawer);
 +
 +}  // namespace mgr::ps4
@@ -6630,13 +6633,13 @@ index 0000000..13adf66
 +}
 diff --git a/app/tests/test_mgr_ps4_pad.cpp b/app/tests/test_mgr_ps4_pad.cpp
 new file mode 100644
-index 0000000..ef17e88
+index 0000000..2f91f66
 --- /dev/null
 +++ b/app/tests/test_mgr_ps4_pad.cpp
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,291 @@
 +// The PS4 port's controls, on the PC: the real pad driver, the menus' pad reader and the real developer overlay, fed by a
-+// simulated DualShock 4. The port has no menu of its own: every button is the game's, and the touch pad does nothing.
-+// Back (the codec) is OPTIONS held, Start is OPTIONS tapped, L3+R3 is the game's Ripper Mode.
++// simulated DualShock 4. The port has no menu of its own: every button is the game's. OPTIONS is Start, the touch pad's
++// click Back (the codec), L3+R3 the game's Ripper Mode.
 +// Built and run by run_mgr_ps4_pad_test.sh.
 +
 +#include <cstdio>
@@ -6815,7 +6818,7 @@ index 0000000..ef17e88
 +}
 +#define CHECK(x) Check((x), #x)
 +
-+// The pad's buttons and what the game sees of them. OPTIONS and the touch pad have tests of their own.
++// The pad's buttons and what the game sees of them.
 +constexpr std::pair<uint32_t, uint16_t> kButtons[] = {
 +    {ORBIS_PAD_BUTTON_CROSS, rex::input::X_INPUT_GAMEPAD_A},
 +    {ORBIS_PAD_BUTTON_CIRCLE, rex::input::X_INPUT_GAMEPAD_B},
@@ -6829,6 +6832,8 @@ index 0000000..ef17e88
 +    {ORBIS_PAD_BUTTON_R1, rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER},
 +    {ORBIS_PAD_BUTTON_L3, rex::input::X_INPUT_GAMEPAD_LEFT_THUMB},
 +    {ORBIS_PAD_BUTTON_R3, rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB},
++    {ORBIS_PAD_BUTTON_OPTIONS, kStart},
++    {ORBIS_PAD_BUTTON_TOUCH_PAD, kBack},
 +};
 +
 +struct Test {
@@ -6852,53 +6857,32 @@ index 0000000..ef17e88
 +       CHECK(s.Windows() == 0);
 +     }},
 +    {"every button is the game's", EveryButtonIsTheGames},
-+    {"the touch pad does nothing, tapped or held",
-+     [](Session& s) {
-+       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD);
-+       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, 5 * kHold);
-+       CHECK(s.Windows() == 0);
-+       CHECK(s.GameSaw() == 0);
-+       CHECK(s.Profiles() == 0);
-+     }},
 +    {"L3+R3 reaches the game",
 +     [](Session& s) {
 +       s.Press(ORBIS_PAD_BUTTON_L3 | ORBIS_PAD_BUTTON_R3, kHold);
 +       CHECK(s.GameSaw() == kSticks);
 +     }},
-+    {"OPTIONS tapped is Start, then nothing",
++    {"OPTIONS and the touch pad work at once and end with the press",
 +     [](Session& s) {
-+       s.Tap(ORBIS_PAD_BUTTON_OPTIONS);
-+       CHECK(s.GameSaw() == kStart);
-+       s.Release();
-+       CHECK(s.GameSaw() == 0);
++       for (const auto& [button, seen] : {std::pair(ORBIS_PAD_BUTTON_OPTIONS, kStart),
++                                          std::pair(ORBIS_PAD_BUTTON_TOUCH_PAD, kBack)}) {
++         s.Press(button, 2 * kFrame);
++         CHECK(s.GameSaw() == seen);
++         s.Release();
++         s.GameSaw();
++         s.Release();
++         CHECK(s.GameSaw() == 0);
++       }
 +     }},
-+    {"OPTIONS held is Back, never Start",
++    {"the touch pad starts nothing of the port",
 +     [](Session& s) {
-+       s.Press(ORBIS_PAD_BUTTON_OPTIONS, kHold);
-+       CHECK(s.GameSaw() == kBack);
-+       s.Press(ORBIS_PAD_BUTTON_OPTIONS);
-+       CHECK(s.GameSaw() == kBack);
-+       s.Release();
-+       s.GameSaw();
-+       s.Release();
-+       CHECK(s.GameSaw() == 0);
-+     }},
-+    {"OPTIONS held sends no Start when it is released",
-+     [](Session& s) {
-+       s.Press(ORBIS_PAD_BUTTON_OPTIONS, kHold);
-+       s.GameSaw();
-+       s.Release();
-+       CHECK(s.GameSaw() == 0);
-+     }},
-+    {"a pad lost while OPTIONS is down sends no Start when it is back",
-+     [](Session& s) {
-+       s.Press(ORBIS_PAD_BUTTON_OPTIONS);
-+       s.Reconnect(0);
-+       CHECK(s.GameSaw() == 0);
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, 5 * kHold);
++       CHECK(s.Windows() == 0);
++       CHECK(s.Profiles() == 0);
 +     }},
 +    {"the developers' counter is drawn", [](Session& s) { CHECK(s.Windows() == 1); }, 1},
 +    {"with the counter every button is still the game's", EveryButtonIsTheGames, 2},
-+    {"with the counter alone the touch pad does nothing",
++    {"with the counter alone the touch pad starts no profile",
 +     [](Session& s) {
 +       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, kHold);
 +       CHECK(s.Profiles() == 0);
@@ -6910,7 +6894,7 @@ index 0000000..ef17e88
 +       s.Press(ORBIS_PAD_BUTTON_TOUCH_PAD, 5 * kHold);
 +       CHECK(s.Profiles() == 1);
 +       s.Release();
-+       CHECK(s.GameSaw() == 0);
++       CHECK(s.GameSaw() == 0);  // or the codec would open over the fight that is measured
 +     },
 +     0, true},
 +    {"the developers' button ignores a touch pad that is not held long enough",
@@ -7579,10 +7563,10 @@ index 3e980d4..9bac7bd 100644
  #endif
 diff --git a/sdk/include/rex/input/ps4/ps4_input_driver.h b/sdk/include/rex/input/ps4/ps4_input_driver.h
 new file mode 100644
-index 0000000..307a272
+index 0000000..4a9b947
 --- /dev/null
 +++ b/sdk/include/rex/input/ps4/ps4_input_driver.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,71 @@
 +/**
 + * @file        rex/input/ps4/ps4_input_driver.h
 + * @brief       Input driver for DualShock 4 pads on the PS4 through libScePad
@@ -7594,6 +7578,7 @@ index 0000000..307a272
 +#pragma once
 +
 +#include <array>
++#include <atomic>
 +#include <cstdint>
 +#include <mutex>
 +#include <vector>
@@ -7602,40 +7587,13 @@ index 0000000..307a272
 +
 +namespace rex::input::ps4 {
 +
-+// Options as the 360's two middle buttons: tapped it is START, held BACK. The DualShock 4's Share button is the
-+// system's (libScePad does not report it), and every other button and the sticks' click together are the games'.
-+// A tap is known when it ends, so START comes then, for long enough that a game reading its pad once a frame sees it.
-+class OptionsButton {
-+ public:
-+  void Update(bool down, uint64_t now_ms) {
-+    if (down) {
-+      if (!down_) pressed_ms_ = now_ms;
-+      back_ = now_ms - pressed_ms_ >= kHoldMs;
-+    } else {
-+      if (down_ && !back_) start_until_ms_ = now_ms + kStartMs;
-+      back_ = false;
-+    }
-+    down_ = down;
-+    start_ = now_ms < start_until_ms_;
-+  }
-+  bool start() const { return start_; }
-+  bool back() const { return back_; }
-+
-+ private:
-+  static constexpr uint64_t kHoldMs = 400;
-+  static constexpr uint64_t kStartMs = 100;
-+
-+  bool down_ = false;
-+  bool start_ = false;
-+  bool back_ = false;
-+  uint64_t pressed_ms_ = 0;
-+  uint64_t start_until_ms_ = 0;
-+};
-+
 +class PS4InputDriver final : public InputDriver {
 + public:
 +  // One pad per signed-in user, as many as the 360 has players.
 +  static constexpr size_t kSlotCount = 4;
++
++  // Whether the game gets the touch pad's click, as BACK. An app that uses it for something else says no.
++  static inline std::atomic<bool> touch_pad_is_back{true};
 +
 +  explicit PS4InputDriver(rex::ui::Window* window, size_t window_z_order);
 +  ~PS4InputDriver() override;
@@ -7662,7 +7620,6 @@ index 0000000..307a272
 +    bool is_active = true;
 +    uint16_t vibration_left = 0, vibration_right = 0;
 +    bool vibration_sent = false;
-+    OptionsButton options;
 +    // Keystrokes (XInputGetKeystroke)
 +    uint64_t key_buttons = 0;
 +    RepeatState repeat_state = RepeatState::kIdle;
@@ -7924,7 +7881,7 @@ index bae1eb6..c1e2b2c 100644
    std::vector<uint8_t> stack_;
 diff --git a/sdk/include/rex/ui/ps4_imgui_input.h b/sdk/include/rex/ui/ps4_imgui_input.h
 new file mode 100644
-index 0000000..b1c3be5
+index 0000000..444701f
 --- /dev/null
 +++ b/sdk/include/rex/ui/ps4_imgui_input.h
 @@ -0,0 +1,143 @@
@@ -7955,8 +7912,8 @@ index 0000000..b1c3be5
 + *
 + * Buttons as in the PS4's own menus: Cross accepts, Circle goes back, Triangle edits a field, the D-pad moves, the left
 + * stick scrolls, L1/R1 change tabs. Square is not passed: held, it is ImGui's window selector, which takes the focus
-+ * away from the menu. The touch pad's click is passed as GamepadBack (nothing in ImGui uses it): the game does not get
-+ * it (ps4_input_driver.cpp), so an app's dialog has it for its shortcut.
++ * away from the menu. The touch pad's click is passed as GamepadBack (nothing in ImGui uses it), for an app's shortcut;
++ * the game gets it too unless PS4InputDriver::touch_pad_is_back is off.
 + */
 +namespace rex::ui::ps4 {
 +
@@ -10770,18 +10727,18 @@ index 06dcabb..d315394 100644
        if (switch_driver->Setup() == X_STATUS_SUCCESS) {
 diff --git a/sdk/src/input/ps4/ps4_input_driver.cpp b/sdk/src/input/ps4/ps4_input_driver.cpp
 new file mode 100644
-index 0000000..697b73b
+index 0000000..f2f0d77
 --- /dev/null
 +++ b/sdk/src/input/ps4/ps4_input_driver.cpp
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,392 @@
 +/**
 + * @file        rex/input/ps4/ps4_input_driver.cpp
 + * @brief       Input driver for DualShock 4 pads on the PS4 through libScePad
 + *
 + * Slot i is the i-th signed-in user's pad; users who sign in (or out) later are picked up at the
 + * next enumeration. The DualShock 4's face buttons sit where the 360 pad's do (Cross = A,
-+ * Circle = B, Square = X, Triangle = Y), Options is START when tapped and BACK when held
-+ * (OptionsButton), L2/R2 the analog triggers. The touch pad is not passed to the game. Keystrokes
++ * Circle = B, Square = X, Triangle = Y), Options is START, the touch pad's click BACK (the Share
++ * button is the system's: libScePad does not report it), L2/R2 the analog triggers. Keystrokes
 + * (XInputGetKeystroke) follow the PC's SDL driver.
 + *
 + * @license     BSD 3-Clause License
@@ -10824,6 +10781,7 @@ index 0000000..697b73b
 +    {ORBIS_PAD_BUTTON_CIRCLE, X_INPUT_GAMEPAD_B},
 +    {ORBIS_PAD_BUTTON_SQUARE, X_INPUT_GAMEPAD_X},
 +    {ORBIS_PAD_BUTTON_TRIANGLE, X_INPUT_GAMEPAD_Y},
++    {ORBIS_PAD_BUTTON_OPTIONS, X_INPUT_GAMEPAD_START},
 +    {ORBIS_PAD_BUTTON_L3, X_INPUT_GAMEPAD_LEFT_THUMB},
 +    {ORBIS_PAD_BUTTON_R3, X_INPUT_GAMEPAD_RIGHT_THUMB},
 +    {ORBIS_PAD_BUTTON_L1, X_INPUT_GAMEPAD_LEFT_SHOULDER},
@@ -10987,7 +10945,6 @@ index 0000000..697b73b
 +    slot.key_buttons = 0;
 +    slot.repeat_state = RepeatState::kIdle;
 +    slot.vibration_sent = false;
-+    slot.options = OptionsButton{};
 +  }
 +  slot.connected = connected;
 +  if (!connected) return;
@@ -10997,10 +10954,7 @@ index 0000000..697b73b
 +  for (const ButtonMap& m : kButtons) {
 +    if (d.buttons & m.ds4) buttons |= m.xinput;
 +  }
-+  slot.options.Update((d.buttons & ORBIS_PAD_BUTTON_OPTIONS) != 0,
-+                      rex::chrono::Clock::QueryHostUptimeMillis());
-+  if (slot.options.start()) buttons |= X_INPUT_GAMEPAD_START;
-+  if (slot.options.back()) buttons |= X_INPUT_GAMEPAD_BACK;
++  if (touch_pad_is_back && (d.buttons & ORBIS_PAD_BUTTON_TOUCH_PAD)) buttons |= X_INPUT_GAMEPAD_BACK;
 +  pad.buttons = buttons;
 +  pad.left_trigger = d.analogButtons.l2;
 +  pad.right_trigger = d.analogButtons.r2;
@@ -11169,6 +11123,21 @@ index 0000000..697b73b
 +}
 +
 +}  // namespace rex::input::ps4
+diff --git a/sdk/src/input/sdl/sdl_input_driver.cpp b/sdk/src/input/sdl/sdl_input_driver.cpp
+index c7c440d..fe7ce10 100644
+--- a/sdk/src/input/sdl/sdl_input_driver.cpp
++++ b/sdk/src/input/sdl/sdl_input_driver.cpp
+@@ -554,8 +554,8 @@ void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& even
+           X_INPUT_GAMEPAD_B,
+           X_INPUT_GAMEPAD_X,
+           X_INPUT_GAMEPAD_A,
+-          // PS touchpad button
+-          X_INPUT_GAMEPAD_GUIDE,
++          // PS touchpad button: Back, as on the PS4 port's pad
++          X_INPUT_GAMEPAD_BACK,
+       };
+   static_assert(SDL_GAMEPAD_BUTTON_SOUTH == 0);
+   static_assert(SDL_GAMEPAD_BUTTON_DPAD_RIGHT == 14);
 diff --git a/sdk/src/kernel/xam/xam_net.cpp b/sdk/src/kernel/xam/xam_net.cpp
 index 58e36a4..21a2d9b 100644
 --- a/sdk/src/kernel/xam/xam_net.cpp

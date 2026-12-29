@@ -5,7 +5,8 @@
 The Xbox 360 game's code is translated to C++ and compiled for the PS4. It isn't an emulator. The aim is a port that
 feels like a real PS4 game:
 
-- **PlayStation buttons:** the PS3 version's own button pictures and controller screens, in all 7 languages.
+- **PlayStation buttons:** the PS3 version's own button pictures, in all 7 languages, with a DualShock 4 on the
+  controller screens.
 - **Sharper movies:** the PS3 version's, at 1280x720 and about three times the data rate.
 - **A locked 60:** the goal, at 720p first and at 1080p if the PS4 can hold it.
 - **Nothing on top:** no extra menu, no overlay, no upscaler. Ripper Mode is on L3 + R3, as it should be.
@@ -26,12 +27,10 @@ in this repository, and there is no package to download: you [build your own](do
 
 | DualShock 4 | In the game |
 |---|---|
-| OPTIONS (tap) | Start |
-| OPTIONS (hold) | Select |
+| OPTIONS | Start: pause |
+| Touch pad (press) | Select: the codec |
 | L3 + R3 | Ripper Mode |
 | Everything else | the button the game shows |
-
-The touch pad does nothing.
 
 ## Settings
 

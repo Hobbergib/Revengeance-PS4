@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import collect_ui
@@ -173,6 +174,82 @@ def check_wtb():
         assert said in message, message
 
 
+def png(width, height, pixels, color=6, way=None):
+    """A PNG file of these RGBA pixels. way: how its rows are stored, 0 to 4; None: all five in turns."""
+    rows, last = b"", bytes(4 * width)
+    for y in range(height):
+        row, how = pixels[4 * width * y:4 * width * (y + 1)], y % 5 if way is None else way
+        rows += bytes([how])
+        for i, value in enumerate(row):
+            a, b, c = row[i - 4] if i > 3 else 0, last[i], last[i - 4] if i > 3 else 0
+            near = min((abs(b - c), 0, a), (abs(a - c), 1, b), (abs(a + b - 2 * c), 2, c))[2]
+            rows += bytes([value - (0, a, b, (a + b) // 2, near)[how] & 255])
+        last = row
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    packed = zlib.compress(rows)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, color, 0, 0, 0))
+            + chunk(b"tEXt", b"a\0b") + chunk(b"IDAT", packed[:50]) + chunk(b"IDAT", packed[50:]) + chunk(b"IEND", b""))
+
+
+def place(texture, x, y, width, height):
+    """The stored blocks of a part of a texture."""
+    return b"".join(texture[((y // 4 + row) * 128 + x // 4) * 16:][:width * 4] for row in range(height // 4))
+
+
+def check_art():
+    pixels = noise(4 * 20 * 12)
+    assert ps3_icons.read_png(png(20, 12, pixels)) == (20, 12, pixels)
+    for bad in (png(20, 12, pixels, color=2), b"GIF89a"):
+        assert "PNG" in stops(ps3_icons.read_png, bad)
+
+    # What the game sees of a picture: a clear pixel's color doesn't matter, the others are close to the drawing.
+    for name in {name for places in ps3_icons.ART.values() for name, *_ in places}:
+        width, height, pixels = ps3_icons.read_png(open(os.path.join(ps3_icons.ART_FOLDER, name), "rb").read())
+        blocks = ps3_icons.dxt5(width, height, pixels)
+        assert width % 4 == height % 4 == 0 and len(blocks) == width * height, name
+        off = [0, 0]
+        for at in range(0, len(blocks), 16):
+            cell = compare_ui._block_pixels("DXT5", blocks[at:at + 16])
+            x, y = at // 16 % (width // 4) * 4, at // 16 // (width // 4) * 4
+            for i in range(16):
+                want = pixels[4 * ((y + i // 4) * width + x + i % 4):][:4]
+                off[0] = max(off[0], abs(cell[4 * i + 3] - want[3]))
+                off[1] += sum(abs(cell[4 * i + k] - want[k] * want[3] // 255) for k in range(3))
+        assert off[0] <= 19 and off[1] / (width * height * 3) < 1, (name, off)
+
+    # Two places of one texture get the picture, all around them stays the PS3's.
+    old, new = painted("DXT5", 128, 256, ident=0x51), painted("DXT5", 512, 256, [(0, 0, 9, 9, (9, 9, 9))], ident=0x51)
+    other = painted("DXT5", 64, 64, ident=0x52)
+    known = {xy: zlib.crc32(place(new.blocks, *xy, 20, 12)) for xy in ((40, 60), (100, 8))}
+    shipped = ps3_icons.ART, ps3_icons.ART_FOLDER
+    with tempfile.TemporaryDirectory() as t:
+        write(t, {"own.png": png(20, 12, pixels)})
+        try:
+            ps3_icons.ART_FOLDER = t
+            ps3_icons.ART = {0x51: [("own.png", *xy, crc) for xy, crc in known.items()]}
+            notes = []
+            got = ps3_icons.wtb_with_ps3(xbox_wtb([old, other]), ps3_wtb([new, other]), notes)
+            read, kept = (x.data for x in compare_ui.wtb_textures(got, "xbox"))
+            want = bytearray(new.blocks)
+            for x, y in known:
+                for row in range(3):
+                    at = ((y // 4 + row) * 128 + x // 4) * 16
+                    want[at:at + 80] = ps3_icons.dxt5(20, 12, pixels)[80 * row:80 * row + 80]
+            assert read == want and kept == other.blocks and not notes, notes
+            # Another picture than the one it was drawn for: that one stays, and the tool says so.
+            ps3_icons.ART[0x51][0] = ("own.png", 40, 60, known[40, 60] ^ 1)
+            got = ps3_icons.wtb_with_ps3(xbox_wtb([old, other]), ps3_wtb([new, other]), notes)
+            read = compare_ui.wtb_textures(got, "xbox")[0].data
+            assert place(read, 40, 60, 20, 12) == place(new.blocks, 40, 60, 20, 12)
+            assert place(read, 100, 8, 20, 12) == ps3_icons.dxt5(20, 12, pixels)
+            assert len(notes) == 1 and "own.png" in notes[0], notes
+        finally:
+            ps3_icons.ART, ps3_icons.ART_FOLDER = shipped
+
+
 def dumps(t, languages=("", "_de"), ps3_languages=None, **more):
     """An Xbox 360 and a PS3 dump: another icon sheet, other places for it, a longer and a shorter layout."""
     xbox, ps3 = [("em/em0010.dat", noise(5000))], [("em/em0010.dat", noise(6000))]
@@ -257,6 +334,7 @@ def main():
     check_inside()
     check_dat()
     check_wtb()
+    check_art()
     for more in {}, {"TocCrc": 77}:
         with tempfile.TemporaryDirectory() as t:
             check_tool(t, **more)
