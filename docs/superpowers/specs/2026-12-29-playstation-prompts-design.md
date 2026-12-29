@@ -1,6 +1,8 @@
-# PS3 icons and PS3 movies in MGR-PS4: design
+# A real port: locked 60, PS3 icons and PS3 movies: design
 
-Status: waiting for approval. Marked **[call]** where I chose something you didn't specify.
+Status: approved ("Build all three"), then extended at your request: no quick menu, and a locked 60 first. Marked
+**[call]** where I chose something you didn't specify. The steps are in
+[the plan](../plans/2026-12-29-locked-60-icons-movies.md).
 
 ## Intent
 
@@ -11,7 +13,9 @@ gameplay and everything else as it is. The parts that don't depend on this game 
 **Decided by you:** the icons ship inside the FPKG. They come from your own PS3 dump and no icon is redrawn: the PS3's
 pictures are used exactly as they are. The PS3's movies are part of the project. Users make both from their own dumps.
 
-**Done when:** every screen on the checklist shows the right icon on your PS4, the PS3's movies play from start to end
+**A real port:** no menu of the port on the screen, and a locked 60. 1080p if it holds 60, otherwise 720p.
+
+**Done when:** heavy fights stay at 60 on your PS4, every screen on the checklist shows the right icon on your PS4, the PS3's movies play from start to end
 with sound, and switching both off gives the original game back.
 
 ## What we know
@@ -45,8 +49,26 @@ port). It is built from another version of the program, so its addresses don't f
 (`sdk/src/filesystem/virtual_file_system.cpp`). File sizes are checked at every start, so larger files are not cut
 short.
 
-**Already changed at your request:** holding the touch pad opens the quick menu, and the touch pad does nothing else.
-Tapping OPTIONS is Start; holding it is Back **[call]**. L3 + R3 is Ripper Mode again. Not tried on a PS4 yet.
+**Already changed at your request:** L3 + R3 is Ripper Mode again. Tapping OPTIONS is Start; holding it is Back
+**[call]**. Not tried on a PS4 yet.
+
+**Frame rate so far** (iHaiDeeZ's tests, v00.07, rendering at 1080p): 47 to 49 in heavy fights, up to 60 elsewhere. The
+processor sets that limit: the game takes 16 to 21 ms a frame and the thread that draws takes 17, and 60 fps leaves 16.7
+for each. How long the graphics chip needs at 1080p isn't written down anywhere.
+
+## 0. A locked 60 and no menu
+
+- **The quick menu goes.** Nothing of the port is drawn over the game and the touch pad does nothing. What the menu could
+  set is in `mgr.toml`. The frame counter and the CPU profile stay as developer settings there, off by default, because
+  we need them to measure **[call]**.
+- **720p or 1080p:** 720p stays the default until 1080p has held 60 in heavy fights on your PS4. A 720p picture has to be
+  stretched to the TV's 1080p by something; FSR 1 does it now, and one setting turns it off.
+- **Counting late frames:** an average of 60 can hide stutter. Every 10 seconds the log says how many frames came late,
+  the longest one, and what the game, the drawing thread and the graphics chip took.
+- **First speed-up, built now:** linking the whole program in one go (LTO), as the Switch version does. A second package,
+  so both can be compared.
+- **After your numbers, one at a time:** the checks of 11.7 MB of vertex data a frame move off the drawing thread; a
+  PS4 Pro's faster clocks, if you have one; whatever the CPU profile shows on top.
 
 ## 1. Icons
 
@@ -95,8 +117,8 @@ yet. The port can see when one runs. A separate piece of work, after icons and m
   picture, read back, must be the PS3's byte for byte.
 - **On your PC:** your agent makes the changes file from the whole game and builds the package.
 - **On your PS4:** title and pause menus, VR and tutorial messages, Blade Mode, parry and finisher prompts, quick-time
-  events, codec, customise menu, results. Ripper Mode with L3 + R3, pause with OPTIONS, the quick menu with the touch
-  pad held. One movie from start to end, then all of them.
+  events, codec, customise menu, results. Ripper Mode with L3 + R3, pause with OPTIONS, nothing on the touch pad.
+  The same heavy fight at 720p and 1080p, with both packages. One movie from start to end, then all of them.
 
 ## Not included
 
@@ -107,6 +129,8 @@ yet. The port can see when one runs. A separate piece of work, after icons and m
 
 ## Risks
 
+- Nobody can promise a locked 60 before it is measured. If the game's own thread needs more than 16.7 ms after all of
+  the above, the choice is a few drops in the heaviest fights or a steady 30.
 - The Xbox 360's program has never read the PS3's `.uid` files. The format and the numbers in them are the same, but
   only the PS4 shows it. If one goes wrong, its Xbox 360 layout can stay, with its parts moved to the PS3's places.
 - Nobody has confirmed on a console that v00.09 plays movies to the end. The first test starts with the Xbox 360's.
