@@ -211,6 +211,15 @@ def _gather(data, places, size):
     return b"".join([data[at:at + size] for at in places])
 
 
+def tiled_places(t, pitch, left=0, top=0):
+    """Where the Xbox 360 keeps each block of a picture, in reading order. 'pitch': blocks from a row to the next."""
+    tiles, tile, whole, places = -(-pitch // 32), _tile(t.size), 1024 * t.size, []
+    for y in range(top, top + t.high):
+        row, base = tile[(y & 31) * 32:(y & 31) * 32 + 32], (y >> 5) * tiles * whole
+        places += [base + (x >> 5) * whole + row[x & 31] for x in range(left, left + t.wide)]
+    return places
+
+
 def _read_xbox(t, data, start, info):
     """Microsoft's D3DBaseTexture (52 bytes, in a table of its own or before the pixels), then tiled blocks."""
     at, pixels = (info, start) if info else (start, start + XBOX_HEADER)
@@ -225,12 +234,7 @@ def _read_xbox(t, data, start, info):
     if more >> 11 & 1 and min(t.width, t.height) <= 16:  # shares a tile with its smaller versions, 16 pixels in
         left, top = (16 // t.side, 0) if t.width <= t.height else (0, 16 // t.side)
     if layout >> 31:
-        tiles, tile, whole = -(-pitch // 32), _tile(t.size), 1024 * t.size
-        places = []
-        for y in range(top, top + t.high):
-            row, base = tile[(y & 31) * 32:(y & 31) * 32 + 32], pixels + (y >> 5) * tiles * whole
-            places += [base + (x >> 5) * whole + row[x & 31] for x in range(left, left + t.wide)]
-        t.data = _gather(data, places, t.size)
+        t.data = _gather(data, [pixels + at for at in tiled_places(t, pitch, left, top)], t.size)
     else:
         t.data = _gather(data, [pixels + ((top + y) * pitch + left) * t.size for y in range(t.high)], t.wide * t.size)
     t.data = _swap(t.data, form >> 6 & 3)

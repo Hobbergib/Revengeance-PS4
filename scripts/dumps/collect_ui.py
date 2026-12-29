@@ -89,26 +89,36 @@ def _chunk(f, offset, magic):
     return parse_utf(f.read(struct.unpack("<Q", head[8:16])[0]))
 
 
-def read_toc(path):
-    """[(name, offset, stored size, unpacked size)] of a .cpk."""
-    size = os.path.getsize(path)
-    with open(path, "rb") as f:
-        header = _chunk(f, 0, b"CPK ")[0]
-        toc = header.get("TocOffset")
-        if not toc:
-            raise CpkError("the archive has no table of file names")
-        base = min(toc, 0x800)
-        if header.get("ContentOffset"):
-            base = min(base, header["ContentOffset"])
-        entries = []
-        for row in _chunk(f, toc, b"TOC "):
-            folder = (row.get("DirName") or "").strip("/")
-            name = f"{folder}/{row['FileName']}" if folder else row["FileName"]
-            entry = (name, row["FileOffset"] + base, row["FileSize"], row.get("ExtractSize") or row["FileSize"])
-            if entry[1] + entry[2] > size:
-                raise CpkError(f"{name} lies outside the archive: the dump looks incomplete")
-            entries.append(entry)
+def index_place(f):
+    """Of a .cpk: its header, where its table of files is, and what the table's offsets count from."""
+    header = _chunk(f, 0, b"CPK ")[0]
+    toc = header.get("TocOffset")
+    if not toc:
+        raise CpkError("the archive has no table of file names")
+    return header, toc, min(toc, 0x800, header.get("ContentOffset") or 0x800)
+
+
+def entry_name(row):
+    folder = (row.get("DirName") or "").strip("/")
+    return f"{folder}/{row['FileName']}" if folder else row["FileName"]
+
+
+def read_index(f, size):
+    """[(name, offset, stored size, unpacked size)] of an open .cpk of 'size' bytes."""
+    _header, toc, base = index_place(f)
+    entries = []
+    for row in _chunk(f, toc, b"TOC "):
+        entry = (entry_name(row), row["FileOffset"] + base, row["FileSize"], row.get("ExtractSize") or row["FileSize"])
+        if entry[1] + entry[2] > size:
+            raise CpkError(f"{entry[0]} lies outside the archive: the dump looks incomplete")
+        entries.append(entry)
     return entries
+
+
+def read_toc(path):
+    """read_index of a file."""
+    with open(path, "rb") as f:
+        return read_index(f, os.path.getsize(path))
 
 
 def collect(label, root, archive, max_bytes):

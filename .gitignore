@@ -16,3 +16,6 @@ __pycache__/
 # Console logs, profiles and clips
 logs/
 clips/
+
+# The PS3 icons made from your dumps (scripts/dumps/ps3_icons.py): game art
+*.rxpatch

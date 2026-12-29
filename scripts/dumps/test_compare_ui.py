@@ -49,7 +49,7 @@ def pack(data):
     return b"CRILAYLA" + struct.pack("<II", len(body), len(stream)) + stream + head
 
 
-def dat(files):
+def dat(files, step=0x1000):
     count, stride = len(files), max(len(n) for n, _ in files) + 1
     offsets = 0x20
     types, names = offsets + 4 * count, offsets + 8 * count
@@ -59,13 +59,13 @@ def dat(files):
     out = out.ljust(sizes + 4 * count, b"\0")
     struct.pack_into(">I", out, names, stride)
     for i, (name, content) in enumerate(files):
-        out += b"\0" * (-len(out) % 0x1000)
+        out += b"\0" * (-len(out) % step)
         struct.pack_into(">I", out, offsets + 4 * i, len(out))
         struct.pack_into(">I", out, sizes + 4 * i, len(content))
         out[types + 4 * i:types + 4 * i + 3] = name.rpartition(".")[2].encode()[:3]
         out[names + 4 + stride * i:names + 4 + stride * i + len(name)] = name.encode()
         out += content
-    return bytes(out)
+    return bytes(out) + b"\0" * (-len(out) % 0x1000)
 
 
 def tiled_address(x, y, width, size):

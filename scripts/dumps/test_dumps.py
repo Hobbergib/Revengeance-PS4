@@ -39,20 +39,21 @@ def utf(name, columns, rows, mask=False):
     return collect_ui._decrypt(data) if mask else data
 
 
-def cpk(files, mask=False):
+def cpk(files, mask=False, full_size=lambda content: len(content) + 5, **more):
+    """'more': further columns of the archive's header, as numbers."""
     def block(magic, data):
         return magic + struct.pack("<IQ", 255, len(data)) + data
 
     data, rows = b"", []
     for full, content in files:
         folder, _, name = full.rpartition("/")
-        rows.append(dict(DirName=folder, FileName=name, FileSize=len(content), ExtractSize=len(content) + 5,
+        rows.append(dict(DirName=folder, FileName=name, FileSize=len(content), ExtractSize=full_size(content),
                          FileOffset=len(data)))
         data += content + b"\0" * (-len(content) % 0x800)
     toc = block(b"TOC ", utf("CpkTocInfo", [("DirName", TEXT), ("FileName", TEXT), ("FileSize", U32),
                                             ("ExtractSize", U32), ("FileOffset", U64)], rows, mask))
-    head = block(b"CPK ", utf("CpkHeader", [("TocOffset", U64), ("ContentOffset", U64)],
-                              [dict(TocOffset=0x800 + len(data), ContentOffset=0x800)], mask))
+    head = block(b"CPK ", utf("CpkHeader", [("TocOffset", U64), ("ContentOffset", U64), *((n, U32) for n in more)],
+                              [dict(TocOffset=0x800 + len(data), ContentOffset=0x800, **more)], mask))
     return head.ljust(0x800, b"\0") + data + toc
 
 
