@@ -84,7 +84,7 @@ The package you build holds code made from your `default.xex`, so it's for your 
 | Frame rate | menus 60; gameplay 47-60 fps (v00.07, rendering at 1080p); real-time cutscenes 30, the game's own |
 | Game speed | v00.07 and v00.08 ran too fast at high frame rates: fixed in v00.09, **not confirmed on a console yet** |
 | Story movies | stalled and started again in v00.07 and v00.08 (the same cause): fixed in v00.09, **not confirmed yet** |
-| PS3 buttons and movies | built and checked on a PC, **not tried on a console yet** |
+| PS3 buttons and movies | the buttons are right in the PC version; **neither is tried on a console yet** |
 | Tested on | one PS4 with GoldHEN |
 
 ## Getting started
@@ -233,6 +233,7 @@ FTP. Every setting is read when the game starts.
 | `sa2_render_height_handheld` and `sa2_render_height_docked` | 720 | The resolution the game is drawn at, always the same one. 1080 needs about twice the GPU time; whether it holds 60 isn't measured yet. Set both |
 | `renut_fsr` | true | FSR 1 below 1080; false = plain scaling |
 | `renut_fsr_sharpness` | 0.2 | 0.0 = the sharpest, 2.0 = the softest |
+| `mgr_check_ahead` | true | Checks the models' data on spare CPU cores. If models flicker or look torn, try false and [report it](#problems) |
 | `mgr_frame_counter` | 0 | For developers: 1 = frames a second, 2 = with the frame, game, render-thread and GPU times |
 | `mgr_profile_button` | false | For developers: holding the touch pad records 8 s of every thread to `/data/MGR/profiles/` |
 

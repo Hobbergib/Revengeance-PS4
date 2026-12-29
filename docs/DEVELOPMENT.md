@@ -134,6 +134,16 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
   upscales the frame into a target of the back buffer's size, RCAS sharpens it onto the back buffer and applies the
   game's gamma ramp; only when the frame is smaller than its place on screen. `renut_fsr` (on),
   `renut_fsr_sharpness` (0.2 stops). `ffx_a.h`'s three vector ternaries are `select()` for DXC's `-HV 2021`.
+- **Model data checks** (`mgr_check_ahead`, on; `render/check_ahead.h`, `app/tests/test_mgr_check_ahead.cpp`). Renut
+  keeps converted copies of the vertex and index data and hashes the game's data to see whether a copy is still right:
+  once after every kick, on the render thread. Two changes. A hash now serves every kick the game had already queued
+  when it was made: the game may write a buffer again only when the fence of its last kick is done, and the render
+  thread writes that fence after the kick's draws. And two helper threads, below the game's priority, hash what the last
+  frame used, each range once the kick that closes its interval is queued, never earlier. The render thread takes their
+  results, waits for one in progress no longer than the hash itself takes, and hashes what they don't have, as before.
+  When the game thread is the slower one its kicks come too late to be ahead of, and nothing is gained or lost.
+  banjo-nx had a worker for this once and removed it: it started when the render thread reached a kick, and never
+  answered a check in time.
 - The real-time cutscenes ask for `D3DPRESENT_INTERVAL_TWO`; `sa2_renut_vblank_pacing` keeps it, so they run at 30
   as on the 360.
 - Shaders missing from the cache (built into `default.xex`, not in `data000.cpk`) are captured on the console to
@@ -197,8 +207,8 @@ from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of
 - **The PC version** (`build-mgr.sh pc`, then `run-pc.sh`) is upstream's PC reference build, on Linux: the same
   generated code, shaders, renderer and changed files, with the PC's own Vulkan driver, SDL3's window and sound. It
   shows whether the port starts, what it draws and whether the movies play. It can't show the PS4's speed, memory
-  limits, driver, pad or package. Compiled and started with stand-in game code up to loading `default.xex`; not tried
-  with the game yet.
+  limits, driver, pad or package. It runs the real game (tried on one laptop): the first movie, the menus, a VR mission
+  and the first fight, with the PS3's buttons and controller screen.
 - **A PS4 emulator doesn't work for this port.** shadPS4 (source of 2026-12-29, `c8cca10`) looks in every shader for the
   `OrbShdr` record that Sony's compiler adds (`SearchBinaryInfo` in `src/video_core/amdgpu/regs_shader.h`) and stops
   with "Shader binary info not found" without it. This port's shaders come from Mesa's compiler, which doesn't write it.
@@ -215,6 +225,11 @@ from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of
   of those by two refreshes or more, the longest, and the game thread's, render thread's and GPU's time a frame. A
   locked 60 is 0 late; the real-time cutscenes run at 30 by design, so there every frame counts. `frame_pace.h` counts
   them (`app/tests/test_mgr_frame_pace.cpp`).
+- `[renut] model data checks`, every 10 s: how many of `mgr_check_ahead`'s checks the render thread hashed itself, how
+  many a hash of an earlier kick or a helper's answered, and what the helpers hashed. Far more hashed by the helpers
+  than answered means they work for nothing. `banjo_renut_ab_target = 19` switches it off and on every 4 s: the
+  `[renut A/B]` line has the render thread's time for both. `mgr_check_ahead_verify = true` compares every answer with
+  a new hash (slow): `WRONG` has to stay 0, or the game writes a buffer without waiting for its fence.
 - `[overlay]`, `[patch]`: which of the game's files are changed, and why one isn't.
 - `[waits]` (`kernel_wait_report`; period `kernel_wait_report_s`, 30 s): each
   guest wait (`XObject::Wait`, `WaitMultiple`, `SignalAndWait`, `XThread::Delay`) records its objects, kind, timeout,
@@ -240,7 +255,7 @@ from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of
 | v00.07 | The rebuilt generator, the PS4's bare macro forms, the unfused multiply-adds: heavy play 47-49 fps at 1080p (game thread 16-21 ms a frame, against 33-35 in v00.05), up to 60 elsewhere |
 | v00.08 | The `[waits]` report, the `[movie]` line on scatter reads, the PC's census counters off (an atomic add per kernel call on one shared counter) |
 | v00.09 | The clock on the TSC: the game ran too fast and the story movies stalled (below) |
-| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened ([issue 2](https://github.com/iHaiDeeZ/MGR-PS4/issues/2)); its settings are in `mgr.toml`. Back moved from the touch pad to holding OPTIONS (`libScePad` does not report Share). The PS3's button pictures and movies, the `[pace]` lines, LTO as a choice. Not tried on a console yet |
+| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened ([issue 2](https://github.com/iHaiDeeZ/MGR-PS4/issues/2)); its settings are in `mgr.toml`. Back moved from the touch pad to holding OPTIONS (`libScePad` does not report Share). The PS3's button pictures and movies, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`). Tried on the PC only |
 
 ### The clock (v00.09)
 
@@ -269,10 +284,12 @@ resolution), change one thing, measure again. In this order:
 
 1. **LTO** (`MGR_LTO=1`, see "Code generation"): built, needs its measurement against the normal package.
 2. **Renut's render thread:** 81 % busy in v00.07 (17 ms a frame), so it caps a frame at about 58 fps. Its stream checks
-   hash about 545 MB/s of guest vertex data (11.7 MB a frame), on that thread (`banjo_renut_exact_streams`). Either
-   other cores hash ahead of it, or the generated code marks the pages it writes and unchanged data is not hashed at
-   all: the renderer has that (`banjo_renut_store_cards`), but the pass that marks them (`tools/store_cards.py` in
-   banjo-nx) is not in this tree and `g_banjo_store_cards` is fixed to `false`.
+   hashed about 545 MB/s of guest vertex data (11.7 MB a frame) on that thread. `mgr_check_ahead` takes most of that
+   away when the render thread is the slower one (see "Renderer"): built, needs its measurement
+   (`banjo_renut_ab_target = 19`). If the checks still matter after that, the generated code could mark the pages it
+   writes, so that unchanged data is not hashed at all: the renderer has that (`banjo_renut_store_cards`), but the pass
+   that marks them (`tools/store_cards.py` in banjo-nx) is not in this tree and `g_banjo_store_cards` is fixed to
+   `false`.
 3. **PS4 Pro:** nothing uses its extra speed yet. Needs someone with a Pro to try it.
 
 Looked at and left out: lower shadow and effect quality or presets (they save GPU time, and the GPU isn't the limit),

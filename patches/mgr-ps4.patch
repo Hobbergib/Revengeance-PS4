@@ -686,10 +686,18 @@ index 0340b26..97b3da0 100644
  
    cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(out_w), float(out_h)));
 diff --git a/app/src/renut_engine/gpu/backend/video.cpp b/app/src/renut_engine/gpu/backend/video.cpp
-index 75b37c8..dcb4cc8 100644
+index 75b37c8..7022ec5 100644
 --- a/app/src/renut_engine/gpu/backend/video.cpp
 +++ b/app/src/renut_engine/gpu/backend/video.cpp
-@@ -52,6 +52,14 @@
+@@ -31,6 +31,7 @@
+ #include "renut_engine/gpu/backend/gpu_profile.h"
+ #include "renut_engine/gpu/log.h"
+ #include "renut_engine/gpu/backend/native_window.h"
++#include "renut_engine/gpu/render/draw.h"  // mgr-ps4: StopCheckAhead
+ #include "renut_engine/gpu/render/pipeline.h"
+ #include "renut_engine/gpu/backend/render_thread.h"
+ #include "renut_engine/gpu/backend/video_internal.h"
+@@ -52,6 +53,14 @@
  #include "host_shaders/target_readback_cs.spirv.h"
  #include "host_shaders/texture_mip_ps.spirv.h"
  #include "host_shaders/resolve_copy_ps.spirv.h"
@@ -704,7 +712,7 @@ index 75b37c8..dcb4cc8 100644
  #if defined(PLUME_DEKO3D)  // banjo-nx (2026-10-17): the deko3d back end's (tools/deko3d_host_shader.py)
  #include "host_shaders/depth_resolve_ms_ps.deko3d.h"
  #include "host_shaders/depth_resolve_ps.deko3d.h"
-@@ -282,6 +290,43 @@ bool BuildPresentPipeline(VideoState &s) {
+@@ -282,6 +291,43 @@ bool BuildPresentPipeline(VideoState &s) {
    return true;
  }
  
@@ -748,7 +756,7 @@ index 75b37c8..dcb4cc8 100644
  // See depth_resolve.hlsli; present_vs draws the fullscreen triangle.
  bool BuildDepthResolvePipelines(VideoState &s) {
    // banjo-nx (2026-10-18): the colour resolves drawn on deko3d (DrawResolveCopy); optional.
-@@ -964,6 +1009,7 @@ bool Video::CreateHostDevice() {
+@@ -964,6 +1010,7 @@ bool Video::CreateHostDevice() {
    BuildRectangleListShader(s);
    BuildStreamConvertPipeline(s);
    BuildTargetReadbackPipeline(s);
@@ -756,6 +764,14 @@ index 75b37c8..dcb4cc8 100644
    // Optional: without it, scaled resolve destinations keep one level.
    s.texture_mip_ps =
        CreateHostShader(s.device.get(), RENUT_HOST_SHADER(texture_mip_ps), "texture_mip_ps");
+@@ -984,6 +1031,7 @@ void Video::BeginShutdown() {
+   s.shutting_down.store(true, std::memory_order_release);
+   StopPipelinePrebuild();
+   render_thread::Stop();
++  StopCheckAhead();  // mgr-ps4
+   std::lock_guard lock(s.mutex);
+   if (s.queue)
+     detail::WaitAllSubmitted(s);
 diff --git a/app/src/renut_engine/gpu/backend/video.h b/app/src/renut_engine/gpu/backend/video.h
 index 3be3a5e..6487fd4 100644
 --- a/app/src/renut_engine/gpu/backend/video.h
@@ -774,6 +790,148 @@ index 3be3a5e..6487fd4 100644
    float output_gamma = 1.0f;
    // The guest texture the last Swap scanned out; stall presents (the guest not
    // presenting for a while) show it again rather than a black frame.
+diff --git a/app/src/renut_engine/gpu/banjo_renut_checks.cpp b/app/src/renut_engine/gpu/banjo_renut_checks.cpp
+index 8426272..27faeac 100644
+--- a/app/src/renut_engine/gpu/banjo_renut_checks.cpp
++++ b/app/src/renut_engine/gpu/banjo_renut_checks.cpp
+@@ -12,8 +12,10 @@ void QueueKickFlush() {
+   ::renut::gpu::render_thread::Queue([] {
+     ::renut::gpu::FlushVertexFillsLocked();
+     ::renut::gpu::FlushTextureFillsLocked();
++    ::renut::gpu::NoteKickDoneLocked();  // mgr-ps4 (mgr_check_ahead)
+     ::renut::gpu::Video::KickLocked();  // banjo-nx (2026-10-19): the ring cleaner and the kick submits
+   });
++  ::renut::gpu::NoteKickQueued();  // mgr-ps4
+ }
+ 
+ }  // namespace banjo::renut_gpu::checks
+diff --git a/app/src/renut_engine/gpu/banjo_renut_tuning.cpp b/app/src/renut_engine/gpu/banjo_renut_tuning.cpp
+index 51800e7..60b5b8d 100644
+--- a/app/src/renut_engine/gpu/banjo_renut_tuning.cpp
++++ b/app/src/renut_engine/gpu/banjo_renut_tuning.cpp
+@@ -1,5 +1,6 @@
+ // banjo-nx (2026-10-17): see banjo_renut_tuning.h.
+ #include "renut_engine/gpu/backend/render_thread.h"
++#include "renut_engine/gpu/render/draw.h"  // mgr-ps4: CheckAheadReport
+ #include "renut_engine/gpu/backend/video.h"
+ #include <rex/frame_latency.h>
+ #include "renut_engine/display_sync.h"
+@@ -33,6 +34,7 @@
+ #include <rex/cvar.h>
+ #include <rex/filesystem.h>
+ #include <rex/logging.h>
++#include <rex/thread.h>
+ 
+ #include "cpu/banjo_enhancements.h"
+ #include "me/masseffect/banjo_pmull_fingerprint.h"
+@@ -384,11 +386,11 @@ REXCVAR_DEFINE_INT32(banjo_renut_ab_target, 0, "Banjo",
+                      "banjo_gpu_tess_grid; 10 none (was banjo_renut_check_worker, removed in package 28b); 11 banjo_gpu_depth_only; 12 banjo_gpu_output_trim; 13 "
+                      "banjo_gpu_depth_words_view; 14 banjo_renut_record_worker; 15 banjo_deko3d_light_branch, 16 "
+                      "banjo_deko3d_gpr32 and 17 banjo_deko3d_skin_once (2026-10-20: the key on; the off half's "
+-                     "pipelines are built without its constant); 18 banjo_deko3d_eager_kicks (19, banjo_late_input_gpu, "
+-                     "removed). The part is "
++                     "pipelines are built without its constant); 18 banjo_deko3d_eager_kicks; 19 mgr_check_ahead. "
++                     "The part is "
+                      "switched off and on every banjo_renut_ab_s seconds; the \"[renut A/B]\" line every 10 s gives "
+                      "both halves' frame rate, render thread and GPU time")
+-    .range(0, 18);
++    .range(0, 19);
+ REXCVAR_DEFINE_INT32(banjo_renut_ab_s, 4, "Banjo", "Renut's renderer: the half-period of banjo_renut_ab_target, in seconds")
+     .range(1, 60);
+ REXCVAR_DEFINE_BOOL(banjo_renut_push_point_only, true, "Banjo/Enhancements",
+@@ -422,6 +424,19 @@ REXCVAR_DEFINE_BOOL(banjo_renut_exact_streams, true, "Banjo",
+                     "every 4 frames, after which a rewritten range could draw from its old copy for about 5 frames. "
+                     "The exact rule (banjo-nx's renderer proves its persistent vertex blocks the same way); not under "
+                     "a master switch");
++REXCVAR_DEFINE_BOOL(mgr_check_ahead, true, "MGR",
++                    "The checks of banjo_renut_exact_streams with less work for the render thread: a hash serves every "
++                    "kick the game had already queued when it was made, and the data the previous frame used is hashed "
++                    "by other threads as soon as the game has queued its kick. The same picture. The \"[renut] model "
++                    "data checks\" line every 10 s says what it saved")
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++REXCVAR_DEFINE_INT32(mgr_check_ahead_threads, 2, "MGR", "mgr_check_ahead's threads. 0: only the longer-lived hashes")
++    .range(0, 4)
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++REXCVAR_DEFINE_BOOL(mgr_check_ahead_verify, false, "MGR",
++                    "Diagnostic, slow: mgr_check_ahead's answers are compared with a new hash of the data each time; "
++                    "the line's \"WRONG\" count has to stay 0")
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+ #if REX_PLATFORM_SWITCH
+ constexpr bool kMemoryPolicyDefault = true;
+ #else
+@@ -624,6 +639,7 @@ const char *AbName(int target) {
+   case 16: return "banjo_deko3d_gpr32";
+   case 17: return "banjo_deko3d_skin_once";
+   case 18: return "banjo_deko3d_eager_kicks";
++  case 19: return "mgr_check_ahead";
+   default: return "none";
+   }
+ }
+@@ -736,6 +752,8 @@ void StatsGameFrame() {
+     REXLOG_INFO("[renut A/B] {} (target {}): on {}; off {}", AbName(target), target, line(on), line(off));
+     g_stats.halves[0] = g_stats.halves[1] = {};
+   }
++  if (const std::string checks = ::renut::gpu::CheckAheadReport(); !checks.empty())
++    REXLOG_INFO("[renut] {}", checks);
+   ReportNvk();
+   record::Report(static_cast<int>(since + 0.5));  // banjo_renut_record_worker (package 28b)
+ #if defined(PLUME_DEKO3D)
+@@ -1335,6 +1353,21 @@ void OnBackgroundThreadStart(const char *what) {
+ #endif
+ }
+ 
++#if REX_PLATFORM_PS4
++extern "C" void *scePthreadSelf(void);
++extern "C" int scePthreadSetprio(void *thread, int priority);
++#endif
++
++void OnCheckAheadThreadStart() {
++  rex::thread::set_current_thread_name("check ahead");
++#if REX_PLATFORM_PS4
++  // Below the game's threads, which run at the default 700 (767 is the lowest): the helpers get the cores they leave.
++  constexpr int kPriority = 730;
++  const int error = scePthreadSetprio(scePthreadSelf(), kPriority);
++  REXLOG_INFO("[renut] model data helper at priority {}{}", kPriority, error ? " (NOT accepted)" : "");
++#endif
++}
++
+ void OnPrebuildWorkerStart() {
+   OnBackgroundThreadStart("pipeline prebuild worker");
+ }
+@@ -1542,6 +1575,9 @@ void LatchTuning() {
+   g_latched.cpu_memos = REXCVAR_GET(banjo_renut_cpu_memos);
+   g_latched.store_cards = REXCVAR_GET(banjo_renut_store_cards) && g_banjo_store_cards;
+   g_latched.store_cards_verify = g_latched.store_cards && REXCVAR_GET(banjo_renut_store_cards_verify);
++  g_latched.check_ahead = g_latched.exact_streams && REXCVAR_GET(mgr_check_ahead);  // mgr-ps4
++  g_latched.check_ahead_verify = REXCVAR_GET(mgr_check_ahead_verify);
++  g_latched.check_ahead_threads = REXCVAR_GET(mgr_check_ahead_threads);
+   g_latched_ready.store(true, std::memory_order_release);
+ }
+ 
+diff --git a/app/src/renut_engine/gpu/banjo_renut_tuning.h b/app/src/renut_engine/gpu/banjo_renut_tuning.h
+index 85a8494..eef7b89 100644
+--- a/app/src/renut_engine/gpu/banjo_renut_tuning.h
++++ b/app/src/renut_engine/gpu/banjo_renut_tuning.h
+@@ -76,6 +76,9 @@ struct Latched {
+   bool cpu_memos = false;
+   bool store_cards = false;
+   bool store_cards_verify = false;
++  bool check_ahead = false;  // mgr-ps4
++  bool check_ahead_verify = false;
++  int check_ahead_threads = 0;
+ };
+ extern Latched g_latched;
+ extern std::atomic<bool> g_latched_ready;
+@@ -143,6 +146,9 @@ void CountSharedConstants(bool reused);
+ // enhancement but the exact rule: no master switch. Counted for the [renut] report: checks, bytes hashed, stale copies
+ // caught (and, with the key off, the ones Renut's background check found after the fact).
+ inline bool ExactStreamsOn() { return Latch().exact_streams && g_ab_off.load(std::memory_order_relaxed) != 6; }
++// mgr_check_ahead (mgr-ps4): those hashes once a frame, on other cores where they come in time (render/check_ahead.h).
++inline bool CheckAheadOn() { return Latch().check_ahead && g_ab_off.load(std::memory_order_relaxed) != 19; }
++void OnCheckAheadThreadStart();  // on a helper, as it starts: its name and priority
+ void CountExactCheck(uint64_t bytes, bool stale, bool repeat_in_frame);
+ void CountKick();        // a KickOff reached the render thread (FlushVertexFillsLocked)
+ void CountDrawKind(bool depth_only, bool depth_only_plain, bool writes_nothing, bool partial_mask);  // package 28
 diff --git a/app/src/renut_engine/gpu/gpu.cmake b/app/src/renut_engine/gpu/gpu.cmake
 index dd9c7cd..99033c8 100644
 --- a/app/src/renut_engine/gpu/gpu.cmake
@@ -852,6 +1010,512 @@ index 9d1eb22..4431b6a 100644
    if (!overlay::Start([&app_context](std::function<void()> build) {
          app_context.CallInUIThreadDeferred(std::move(build));
        }))
+diff --git a/app/src/renut_engine/gpu/render/check_ahead.h b/app/src/renut_engine/gpu/render/check_ahead.h
+new file mode 100644
+index 0000000..77d0aeb
+--- /dev/null
++++ b/app/src/renut_engine/gpu/render/check_ahead.h
+@@ -0,0 +1,365 @@
++#pragma once
++// mgr-ps4: the hashes that prove the cached copies of vertex streams and index ranges current (draw.cpp, ExactHash),
++// taken once per piece of data instead of once per kick, and by other threads before the render thread asks.
++//
++// Why a hash can serve more than the draw it was made for: the game may write a buffer again only when the fence of the
++// last kick that uses it is done, and the render thread writes that fence after it has processed the kick. So once kick
++// N is queued, everything the draws up to N read is in memory and stays as it is until each of them was processed: a
++// hash started then holds for every interval up to the one kick N closes. (Intervals are the draws between two kicks,
++// numbered as the kicks that close them, from 1.) A write by the GPU's results (memexport) ends every hash.
++//
++// Which data to hash ahead: what the previous frame's draws asked for, in the same order. A helper takes a range once
++// the kick that closes its interval is queued, never before: the game may still be writing it. When the game is the
++// slower of the two threads its kicks come too late to be ahead of, and the render thread hashes for itself as before.
++//
++// No renderer in here, for app/tests/test_mgr_check_ahead.cpp.
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <cstddef>
++#include <cstdint>
++#include <memory>
++#include <mutex>
++#include <vector>
++
++#if defined(__x86_64__)
++#include <immintrin.h>
++#endif
++
++namespace renut::gpu {
++
++class CheckAhead {
++ public:
++  using HashFn = uint64_t (*)(const void *, size_t);
++
++  struct Report {
++    uint64_t own = 0, own_bytes = 0;        // hashed by the render thread
++    uint64_t kept = 0, kept_bytes = 0;      // answered in a later interval by a hash that still held
++    uint64_t ahead = 0, ahead_bytes = 0;    // first answered by a helper's hash
++    uint64_t helper = 0, helper_bytes = 0;  // hashed by the helpers, used or not
++    uint64_t waited = 0, gave_up = 0;       // a helper was at it: waited for, and of those hashed here after all
++    uint64_t wrong = 0;                     // SetVerify: the data had changed under a hash that should hold
++  };
++
++  explicit CheckAhead(HashFn hash, uint32_t log2_sets = 11)
++      : hash_(hash), set_mask_((1u << log2_sets) - 1), records_(new Record[size_t(kWays) << log2_sets]) {
++    plan_.reserve(kMaxPlan);
++    next_.reserve(kMaxPlan);
++  }
++
++  // Every hash is made again on the render thread and compared, once an interval. The fresh one counts.
++  void SetVerify(bool on) { verify_ = on; }
++
++  // --- The game's threads ---------------------------------------------------------------------------------------
++
++  // After a kick went into the render thread's queue. After, not before: with kicks from two threads the count must
++  // never include one that isn't in the queue yet.
++  void KickQueued() {
++    const uint64_t queued = queued_.fetch_add(1, std::memory_order_seq_cst) + 1;
++    // No lock: a helper that is about to sleep and misses this looks again after kNap.
++    if (queued >= wake_at_.load(std::memory_order_seq_cst))
++      wake_.notify_all();
++  }
++
++  // --- The render thread ----------------------------------------------------------------------------------------
++
++  // The hash of the range as the current interval's draws have to see it. 'ahead': a helper may read it later, when
++  // the game may already have freed it.
++  uint64_t Hash(const void *data, size_t size, bool ahead) {
++    if (size < kMinRecordBytes)
++      return hash_(data, size);
++    const uint64_t interval = Interval();
++    Record *const r = Find(data, uint32_t(size), ahead);
++    if (!r) {
++      Add(own_, own_bytes_, size);
++      return hash_(data, size);
++    }
++    const bool first = r->used != interval;
++    if (first) {
++      r->used = interval;
++      if (ahead && size >= kMinAheadBytes && next_.size() < kMaxPlan)
++        next_.push_back({uint32_t(r - records_.get()), uint32_t(interval - frame_first_)});
++    }
++    if (Holds(r->own_until.load(std::memory_order_relaxed), interval)) {
++      if (!first)
++        return r->own_hash;
++      Add(kept_, kept_bytes_, size);
++    } else if (TakeHelpers(*r, interval)) {
++      Add(ahead_, ahead_bytes_, size);
++    } else {
++      const uint64_t until = Tag(std::max(queued_.load(std::memory_order_acquire), interval));
++      r->own_hash = hash_(data, size);
++      r->own_until.store(until, std::memory_order_relaxed);
++      Add(own_, own_bytes_, size);
++      return r->own_hash;
++    }
++    if (verify_) {
++      const uint64_t fresh = hash_(data, size);
++      if (fresh != r->own_hash) {
++        wrong_.fetch_add(1, std::memory_order_relaxed);
++        r->own_hash = fresh;
++      }
++    }
++    return r->own_hash;
++  }
++
++  // A kick was processed. Before its fence is written.
++  void KickDone() { done_.store(Interval(), std::memory_order_relaxed); }
++
++  // The render thread wrote guest memory. After it did.
++  void Invalidate() { epoch_.store(epoch_.load(std::memory_order_relaxed) + 1, std::memory_order_release); }
++
++  // The end of a frame, after its last kick: what it used is the helpers' work for the next one.
++  void FrameDone() {
++    frame_first_ = Interval();
++    // Held only for moments, but its holder may have lost its core: then this frame goes without help.
++    if (mutex_.try_lock()) {
++      plan_.swap(next_);
++      plan_first_ = frame_first_;
++      cursor_ = 0;
++      const bool work = !plan_.empty();
++      mutex_.unlock();
++      if (work)
++        wake_.notify_all();
++    }
++    next_.clear();
++  }
++
++  // --- The helpers ---------------------------------------------------------------------------------------------
++
++  // A helper thread's life, until Stop.
++  void Work() {
++    std::unique_lock lock(mutex_);
++    while (!stopping_) {
++      Job batch[kBatch];
++      const size_t count = TakeBatch(batch);
++      if (!count) {
++        Sleep(lock);
++        continue;
++      }
++      ++working_;
++      lock.unlock();
++      for (size_t i = 0; i < count; ++i)
++        Run(batch[i]);
++      lock.lock();
++      if (!--working_ && stopping_)
++        wake_.notify_all();
++    }
++  }
++
++  // One round of that without waiting, for the tests. The number of ranges hashed.
++  size_t Step() {
++    Job batch[kBatch];
++    size_t hashed = 0;
++    std::unique_lock lock(mutex_);
++    while (const size_t count = TakeBatch(batch)) {
++      lock.unlock();
++      for (size_t i = 0; i < count; ++i)
++        hashed += Run(batch[i]);
++      lock.lock();
++    }
++    return hashed;
++  }
++
++  // Before the game's memory goes: on return no helper reads it any more.
++  void Stop() {
++    std::unique_lock lock(mutex_);
++    stopping_ = true;
++    wake_.notify_all();
++    wake_.wait(lock, [this] { return !working_; });
++  }
++
++  // The counts since the last call.
++  Report Take() {
++    const auto take = [](std::atomic<uint64_t> &n) { return n.exchange(0, std::memory_order_relaxed); };
++    return {take(own_),    take(own_bytes_),    take(kept_),   take(kept_bytes_), take(ahead_), take(ahead_bytes_),
++            take(helper_), take(helper_bytes_), take(waited_), take(gave_up_),    take(wrong_)};
++  }
++
++ private:
++  static constexpr uint32_t kWays = 4;
++  static constexpr size_t kBatch = 8;
++  static constexpr size_t kMaxPlan = 16384;
++  static constexpr size_t kMinRecordBytes = 128;  // hashing less costs no more than looking it up
++  static constexpr size_t kMinAheadBytes = 1024;  // nor less than this more than fetching a helper's result
++  static constexpr auto kNap = std::chrono::milliseconds(2);
++  static constexpr uint64_t kNever = UINT64_MAX;
++
++  // A range and its last hashes: the render thread's own (or a helper's it took), and the helpers'.
++  struct alignas(64) Record {
++    const void *data = nullptr;  // written by the render thread while it holds 'state'
++    uint32_t size = 0;
++    std::atomic<uint32_t> state{0};  // odd: held by a helper that hashes, or by the render thread that gives it away
++    uint64_t own_hash = 0;
++    std::atomic<uint64_t> own_until{0};
++    std::atomic<uint64_t> hash{0};
++    std::atomic<uint64_t> until{0};
++    uint64_t used = 0;   // the last interval that asked for it
++    bool ahead = false;  // the helpers may read it; written as 'data' is
++  };
++
++  // What a frame asked for: the interval counted from the frame's first.
++  struct Item {
++    uint32_t record;
++    uint32_t interval;
++  };
++  // The same for a helper, in the frame it works for.
++  struct Job {
++    uint32_t record;
++    uint64_t interval;
++  };
++
++  uint64_t Interval() const { return done_.load(std::memory_order_relaxed) + 1; }
++
++  // An interval a hash holds up to, with the epoch it was made in. 48 bits of kicks are millennia of play.
++  uint64_t Tag(uint64_t interval) const { return Tag(epoch_.load(std::memory_order_relaxed), interval); }
++  static uint64_t Tag(uint32_t epoch, uint64_t interval) { return uint64_t(epoch & 0xFFFF) << 48 | interval; }
++  bool Holds(uint64_t tag, uint64_t interval) const {
++    const uint64_t now = Tag(interval);
++    return tag >= now && tag >> 48 == now >> 48;
++  }
++
++  static void Add(std::atomic<uint64_t> &count, std::atomic<uint64_t> &bytes, size_t size) {
++    count.fetch_add(1, std::memory_order_relaxed);
++    bytes.fetch_add(size, std::memory_order_relaxed);
++  }
++
++  static void Pause() {
++#if defined(__x86_64__)
++    _mm_pause();
++#endif
++  }
++
++  // The range's record: its own, or the set's least recently used one. None if the helpers hold those.
++  Record *Find(const void *data, uint32_t size, bool ahead) {
++    const uint64_t k = (reinterpret_cast<uintptr_t>(data) >> 4 ^ uint64_t(size) << 32) * 0x9E3779B97F4A7C15ull;
++    Record *const set = &records_[size_t(uint32_t(k >> 40) & set_mask_) * kWays];
++    Record *oldest = set;
++    for (Record *r = set; r != set + kWays; ++r) {
++      if (r->data == data && r->size == size)
++        return r;
++      if (r->used < oldest->used)
++        oldest = r;
++    }
++    uint32_t state = oldest->state.load(std::memory_order_relaxed);
++    if (state & 1 || !oldest->state.compare_exchange_strong(state, state + 1, std::memory_order_acquire))
++      return nullptr;
++    oldest->data = data;
++    oldest->size = size;
++    oldest->ahead = ahead;
++    oldest->used = 0;
++    oldest->own_until.store(0, std::memory_order_relaxed);
++    oldest->until.store(0, std::memory_order_relaxed);
++    oldest->state.store(state + 2, std::memory_order_release);
++    return oldest;
++  }
++
++  // Makes the helpers' hash the render thread's own if it holds. While a helper is at it: waits about as long as the
++  // hash takes, no longer, as the helper may have lost its core.
++  bool TakeHelpers(Record &r, uint64_t interval) {
++    bool waited = false;
++    for (uint32_t spins = 32 + r.size / 64; spins; --spins) {
++      const uint32_t state = r.state.load(std::memory_order_acquire);
++      if (!(state & 1)) {
++        const uint64_t hash = r.hash.load(std::memory_order_acquire);
++        const uint64_t until = r.until.load(std::memory_order_acquire);
++        if (r.state.load(std::memory_order_relaxed) == state) {
++          if (!Holds(until, interval))
++            return false;
++          r.own_hash = hash;
++          r.own_until.store(until, std::memory_order_relaxed);
++          return true;
++        }
++      }
++      if (!waited)
++        waited_.fetch_add(1, std::memory_order_relaxed);
++      waited = true;
++      Pause();
++    }
++    gave_up_.fetch_add(1, std::memory_order_relaxed);
++    return false;
++  }
++
++  // The next ranges whose interval's kick is queued, without those the render thread is past. Requires mutex_.
++  size_t TakeBatch(Job *batch) {
++    const uint64_t queued = queued_.load(std::memory_order_acquire);
++    const uint64_t now = Interval();
++    size_t count = 0;
++    for (; cursor_ < plan_.size() && count < kBatch; ++cursor_) {
++      const uint64_t interval = plan_first_ + plan_[cursor_].interval;
++      if (interval > queued)
++        break;
++      if (interval >= now)
++        batch[count++] = {plan_[cursor_].record, interval};
++    }
++    return count;
++  }
++
++  // Requires 'lock' on mutex_.
++  void Sleep(std::unique_lock<std::mutex> &lock) {
++    if (cursor_ == plan_.size()) {
++      wake_.wait(lock);
++      return;
++    }
++    const uint64_t kick = plan_first_ + plan_[cursor_].interval;
++    wake_at_.store(kick, std::memory_order_seq_cst);
++    if (queued_.load(std::memory_order_seq_cst) < kick)
++      wake_.wait_for(lock, kNap);
++    wake_at_.store(kNever, std::memory_order_relaxed);
++  }
++
++  // Hashes the job's range unless there is a hash that holds for its interval, or somebody is at it.
++  bool Run(const Job &job) {
++    Record &r = records_[job.record];
++    // Both before the data: a hash that saw less than all of what they stand for must not claim them.
++    const uint32_t epoch = epoch_.load(std::memory_order_acquire);
++    const uint64_t until = Tag(epoch, queued_.load(std::memory_order_acquire));
++    const uint64_t needed = Tag(epoch, job.interval);
++    const auto holds = [&](const std::atomic<uint64_t> &tag) {
++      const uint64_t t = tag.load(std::memory_order_relaxed);
++      return t >= needed && t >> 48 == needed >> 48;
++    };
++    uint32_t state = r.state.load(std::memory_order_acquire);
++    if (state & 1 || holds(r.own_until) || holds(r.until) ||
++        !r.state.compare_exchange_strong(state, state + 1, std::memory_order_acquire))
++      return false;
++    if (!r.ahead) {  // the record is another range's since the plan was made
++      r.state.store(state, std::memory_order_release);
++      return false;
++    }
++    const uint32_t size = r.size;
++    r.hash.store(hash_(r.data, size), std::memory_order_release);
++    r.until.store(until, std::memory_order_release);
++    r.state.store(state + 2, std::memory_order_release);
++    Add(helper_, helper_bytes_, size);
++    return true;
++  }
++
++  const HashFn hash_;
++  const uint32_t set_mask_;
++  const std::unique_ptr<Record[]> records_;
++  bool verify_ = false;
++
++  alignas(64) std::atomic<uint64_t> queued_{0};  // kicks the game has queued
++  alignas(64) std::atomic<uint64_t> done_{0};    // kicks the render thread has processed
++  std::atomic<uint32_t> epoch_{0};
++  uint64_t frame_first_ = 1;  // the frame's first interval
++  std::vector<Item> next_;    // what this frame asks for
++
++  alignas(64) std::mutex mutex_;
++  std::condition_variable wake_;
++  std::atomic<uint64_t> wake_at_{kNever};  // the kick a sleeping helper waits for
++  std::vector<Item> plan_;
++  uint64_t plan_first_ = 1;
++  size_t cursor_ = 0;
++  int working_ = 0;
++  bool stopping_ = false;
++
++  alignas(64) std::atomic<uint64_t> own_{0}, own_bytes_{0}, kept_{0}, kept_bytes_{0}, ahead_{0}, ahead_bytes_{0};
++  std::atomic<uint64_t> waited_{0}, gave_up_{0}, wrong_{0};
++  alignas(64) std::atomic<uint64_t> helper_{0}, helper_bytes_{0};
++};
++
++}  // namespace renut::gpu
+diff --git a/app/src/renut_engine/gpu/render/draw.cpp b/app/src/renut_engine/gpu/render/draw.cpp
+index dfede8e..a83f331 100644
+--- a/app/src/renut_engine/gpu/render/draw.cpp
++++ b/app/src/renut_engine/gpu/render/draw.cpp
+@@ -2,6 +2,7 @@
+  * @file    gpu/render/draw.cpp
+  */
+ #include "renut_engine/gpu/render/draw.h"
++#include "renut_engine/gpu/render/check_ahead.h"  // mgr-ps4
+ 
+ #include <algorithm>
+ #include <array>
+@@ -928,7 +929,32 @@ bool CardsProve(const u8 *data, size_t bytes, uint64_t proven, uint64_t hash) {
+   return clean;
+ }
+ 
++// mgr-ps4 (mgr_check_ahead): the same hashes, one a frame instead of one a kick, and by other threads before the draws
++// ask. Null: off. Never destroyed, as its threads.
++CheckAhead *Ahead() {
++  static CheckAhead *const ahead = []() -> CheckAhead * {
++    if (!banjo::renut_gpu::Latch().check_ahead)
++      return nullptr;
++    auto *const made = new CheckAhead([](const void *data, size_t size) {
++      return banjo::renut_gpu::ContentHash64(data, size);
++    });
++    made->SetVerify(banjo::renut_gpu::Latch().check_ahead_verify);
++    return made;
++  }();
++  return ahead;
++}
++
++// The views of the console's physical memory, where a game's vertex and index buffers are. They stay readable when the
++// game frees them, so a helper may read what the last frame used there.
++bool InPhysicalViews(const void *data, size_t size) {
++  static const uintptr_t base = reinterpret_cast<uintptr_t>(GuestPhysicalPtr<const u8>(0)) - 0x100000000ull;
++  const uintptr_t at = reinterpret_cast<uintptr_t>(data) - base;
++  return at >= 0xA0000000ull && at + size <= 0x120000000ull;
++}
++
+ uint64_t ExactHash(const void *data, size_t size) {
++  if (CheckAhead *const ahead = Ahead(); ahead && banjo::renut_gpu::CheckAheadOn())
++    return ahead->Hash(data, size, InPhysicalViews(data, size));
+   const uintptr_t k = (reinterpret_cast<uintptr_t>(data) >> 4) ^ (uintptr_t(size) * 0x9E3779B1u);
+   IntervalHash &e = g_interval_hashes[(k ^ (k >> 12)) & 4095];
+   if (e.serial == g_flush_serial && e.data == data && e.size == size) {
+@@ -5030,6 +5056,8 @@ void CompleteMemExportsLocked(uint32_t slot) {
+     }
+     readback->unmap();
+   }
++  if (CheckAhead *const ahead = Ahead())
++    ahead->Invalidate();
+   exports.pending.clear();
+   exports.used = 0;
+   RebuildExportGranules();
+@@ -5047,7 +5075,53 @@ void ForgetVertexDeclarationLocked(u32 declaration_va) {
+   }
+ }
+ 
++void NoteKickQueued() {
++  if (CheckAhead *const ahead = Ahead())
++    ahead->KickQueued();
++}
++
++void NoteKickDoneLocked() {
++  if (CheckAhead *const ahead = Ahead())
++    ahead->KickDone();
++}
++
++void StopCheckAhead() {
++  if (CheckAhead *const ahead = Ahead())
++    ahead->Stop();
++}
++
++std::string CheckAheadReport() {
++  CheckAhead *const ahead = Ahead();
++  if (!ahead)
++    return {};
++  const CheckAhead::Report r = ahead->Take();
++  const auto mb = [](uint64_t bytes) { return double(bytes) / double(1u << 20); };
++  return fmt::format("model data checks: {} hashed by the render thread ({:.1f} MB), {} answered by a hash of an "
++                     "earlier kick ({:.1f} MB), {} by a helper's ({:.1f} MB); the helpers hashed {} ({:.1f} MB); "
++                     "waited for one {} times, {} of them in vain{} (mgr_check_ahead)",
++                     r.own, mb(r.own_bytes), r.kept, mb(r.kept_bytes), r.ahead, mb(r.ahead_bytes), r.helper,
++                     mb(r.helper_bytes), r.waited, r.gave_up,
++                     banjo::renut_gpu::Latch().check_ahead_verify
++                         ? fmt::format("; test mode: {} WRONG", r.wrong)
++                         : std::string());
++}
++
+ void AdvanceStreamCacheFrameLocked() {
++  if (CheckAhead *const ahead = Ahead()) {
++    // The helpers start with the first frame, when there is something to do.
++    static const bool started = [] {
++      for (int i = 0; i < banjo::renut_gpu::Latch().check_ahead_threads; ++i)
++        banjo::renut_gpu::StartLongLivedThread(
++            [] {
++              banjo::renut_gpu::OnCheckAheadThreadStart();
++              Ahead()->Work();
++            },
++            256 * 1024);
++      return true;
++    }();
++    (void)started;
++    ahead->FrameDone();
++  }
+   banjo::renut_gpu::ResolveTraceFrameStart();
+   // banjo-nx (2026-10-19): banjo_renut_store_cards_verify's diagnostics, every 10 s.
+   if (banjo::renut_gpu::StoreCardsVerifyOn()) {
+diff --git a/app/src/renut_engine/gpu/render/draw.h b/app/src/renut_engine/gpu/render/draw.h
+index f5f10c6..b760819 100644
+--- a/app/src/renut_engine/gpu/render/draw.h
++++ b/app/src/renut_engine/gpu/render/draw.h
+@@ -13,6 +13,7 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <string>
+ #include <vector>
+ 
+ #include <rex/types.h>
+@@ -167,6 +168,14 @@ void ForgetVertexDeclarationLocked(u32 declaration_va);
+ // streams no draw has read for a while.
+ void AdvanceStreamCacheFrameLocked();
+ 
++// mgr-ps4 (mgr_check_ahead, check_ahead.h): a kick's flush went into the render thread's queue (a game thread, after
++// it did); it was processed (the render thread, before the kick's fence); the helpers' end, before the game's memory
++// goes; and the counts since the last call for the log, empty when off.
++void NoteKickQueued();
++void NoteKickDoneLocked();
++void StopCheckAhead();
++std::string CheckAheadReport();
++
+ // For the memory report: the converted vertex stream and index caches (the
+ // pool's host memory and what the copies in it take).
+ struct StreamCacheMemory {
 diff --git a/app/src/renut_engine/gpu/shaders/host/ffx_a.h b/app/src/renut_engine/gpu/shaders/host/ffx_a.h
 new file mode 100644
 index 0000000..734f452
@@ -5034,6 +5698,388 @@ index 0000000..f0326f9
 +# The rest of the SDK behind these files is never called here.
 +"$CXX" -fuse-ld=lld -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all "$OUT"/*.o -o "$OUT/test"
 +"$OUT/test"
+diff --git a/app/tests/test_mgr_check_ahead.cpp b/app/tests/test_mgr_check_ahead.cpp
+new file mode 100644
+index 0000000..c7adadd
+--- /dev/null
++++ b/app/tests/test_mgr_check_ahead.cpp
+@@ -0,0 +1,376 @@
++// The vertex and index data checks hashed ahead of the render thread (renut_engine/gpu/render/check_ahead.h).
++// clang++ -std=c++20 -O2 -pthread -I app/src app/tests/test_mgr_check_ahead.cpp -o ahead && ./ahead
++// Again with -fsanitize=thread: the threads of the last test, whose buffers are atomics for it.
++#include "renut_engine/gpu/render/check_ahead.h"
++
++#include <chrono>
++#include <cstdio>
++#include <cstring>
++#include <deque>
++#include <functional>
++#include <memory>
++#include <random>
++#include <thread>
++#include <utility>
++#include <vector>
++
++using renut::gpu::CheckAhead;
++
++static int g_failed = 0;
++#define CHECK(x) \
++  if (!(x)) std::printf("FAIL %s line %d: %s\n", __func__, __LINE__, #x), ++g_failed
++
++namespace {
++
++std::atomic<int> g_hashed{0};
++std::function<void()> g_while_hashing;  // runs once, after half of the range was read
++
++uint64_t TestHash(const void *data, size_t size) {
++  ++g_hashed;
++  const auto *words = static_cast<const std::atomic<uint32_t> *>(data);
++  uint64_t h = size;
++  for (size_t i = 0; i < size / 4; ++i) {
++    if (i == size / 8 && g_while_hashing)
++      std::exchange(g_while_hashing, nullptr)();
++    h = (h ^ words[i].load(std::memory_order_relaxed)) * 0x9E3779B97F4A7C15ull;
++    h ^= h >> 29;
++  }
++  return h;
++}
++
++struct Buffer {
++  std::vector<std::atomic<uint32_t>> words;
++  explicit Buffer(uint32_t value, size_t bytes = 4096) : words(bytes / 4) { Fill(value); }
++  void Fill(uint32_t value) {
++    for (auto &w : words)
++      w.store(value, std::memory_order_relaxed);
++  }
++  size_t size() const { return words.size() * 4; }
++  uint64_t Fresh() const {
++    const int count = g_hashed;
++    const uint64_t h = TestHash(words.data(), size());
++    g_hashed = count;
++    return h;
++  }
++};
++
++// The hash the renderer gets, and how often the calling thread had to read the data for it.
++int Reads(CheckAhead &c, const Buffer &b, bool ahead = true) {
++  const int before = g_hashed;
++  const uint64_t h = c.Hash(b.words.data(), b.size(), ahead);
++  const int reads = g_hashed - before;
++  return h == b.Fresh() ? reads : -1;
++}
++
++void OneReadPerInterval() {
++  CheckAhead c(TestHash);
++  Buffer a(1);
++  CHECK(Reads(c, a) == 1);
++  CHECK(Reads(c, a) == 0);
++  c.KickDone();
++  CHECK(Reads(c, a) == 1);
++}
++
++void NewDataAfterAKickIsSeen() {
++  CheckAhead c(TestHash);
++  Buffer a(1);
++  CHECK(Reads(c, a) == 1);
++  c.KickQueued();
++  c.KickDone();
++  a.Fill(2);  // the kick's fence has let the game write it again
++  CHECK(Reads(c, a) == 1);
++}
++
++// The game had finished its writes for the first three intervals before the hash: they need no second one.
++void KeptWhileTheGameIsAhead() {
++  CheckAhead c(TestHash);
++  Buffer a(1);
++  c.KickQueued(), c.KickQueued(), c.KickQueued();
++  CHECK(Reads(c, a) == 1);
++  c.KickDone();
++  CHECK(Reads(c, a) == 0);
++  c.KickDone();
++  CHECK(Reads(c, a) == 0);
++  c.KickDone();
++  a.Fill(2);
++  CHECK(Reads(c, a) == 1);
++}
++
++void WrittenByTheGpuIsReadAgain() {
++  CheckAhead c(TestHash);
++  Buffer a(1);
++  c.KickQueued(), c.KickQueued();
++  CHECK(Reads(c, a) == 1);
++  a.Fill(2);
++  c.Invalidate();
++  CHECK(Reads(c, a) == 1);
++  CHECK(Reads(c, a) == 0);
++}
++
++// One frame that uses 'first', a kick, 'second', a kick. Then the frame's end.
++void Frame(CheckAhead &c, const Buffer &first, const Buffer &second) {
++  Reads(c, first);
++  c.KickQueued(), c.KickDone();
++  Reads(c, second);
++  c.KickQueued(), c.KickDone();
++  c.FrameDone();
++}
++
++void HashedAheadOnceTheGameHasKicked() {
++  CheckAhead c(TestHash);
++  Buffer a(1), b(2);
++  CHECK(c.Step() == 0);
++  Frame(c, a, b);
++  CHECK(c.Step() == 0);  // the game may still be writing both
++  a.Fill(3);
++  c.KickQueued();
++  CHECK(c.Step() == 1);
++  CHECK(Reads(c, a) == 0);
++  c.KickDone();
++  CHECK(c.Step() == 0);
++  b.Fill(4);
++  c.KickQueued();
++  CHECK(c.Step() == 1);
++  CHECK(Reads(c, b) == 0);
++  c.KickDone();
++  const CheckAhead::Report r = c.Take();
++  CHECK(r.ahead == 2 && r.ahead_bytes == 8192);
++  CHECK(r.own == 2 && r.own_bytes == 8192);
++  CHECK(r.helper == 2 && r.helper_bytes == 8192);
++  CHECK(c.Take().own == 0);
++}
++
++void NothingHashedTwice() {
++  CheckAhead c(TestHash);
++  Buffer a(1), b(2);
++  Frame(c, a, b);
++  c.KickQueued(), c.KickQueued();
++  CHECK(Reads(c, a) == 1);  // the render thread was first
++  CHECK(c.Step() == 1);     // only b
++  c.KickDone();
++  CHECK(Reads(c, a) == 0);
++  CHECK(Reads(c, b) == 0);
++  c.KickDone(), c.FrameDone();
++  c.KickQueued(), c.KickQueued();
++  c.KickDone(), c.KickDone();
++  CHECK(c.Step() == 0);  // the render thread is past it
++}
++
++void RewrittenAfterItWasHashedAhead() {
++  CheckAhead c(TestHash);
++  Buffer a(1), b(2);
++  Frame(c, a, b);
++  c.KickQueued();
++  CHECK(c.Step() == 1);
++  c.KickDone();  // a wasn't used after all: the game may write it
++  a.Fill(5);
++  c.KickQueued();
++  CHECK(Reads(c, a) == 1);
++}
++
++void WrittenByTheGpuDuringTheHash() {
++  CheckAhead c(TestHash);
++  Buffer a(1), b(2);
++  Frame(c, a, b);
++  c.KickQueued();
++  g_while_hashing = [&] { a.Fill(7), c.Invalidate(); };
++  CHECK(c.Step() == 1);
++  CHECK(Reads(c, a) == 1);
++}
++
++void NotAllowedAhead() {
++  CheckAhead c(TestHash);
++  Buffer a(1);
++  CHECK(Reads(c, a, false) == 1);
++  c.KickQueued(), c.KickDone(), c.FrameDone();
++  c.KickQueued();
++  CHECK(c.Step() == 0);
++  CHECK(Reads(c, a, false) == 1);
++}
++
++// A record that went to a range the helpers must not read, after the plan was made.
++void NotAllowedAheadInAReusedRecord() {
++  CheckAhead c(TestHash, 0);  // one set of 4
++  Buffer a(1), b(2);
++  Frame(c, a, b);
++  std::vector<std::unique_ptr<Buffer>> others;
++  c.KickQueued();
++  for (int i = 0; i < 4; ++i) {
++    others.push_back(std::make_unique<Buffer>(10 + i));
++    CHECK(Reads(c, *others[i], false) == 1);
++  }
++  c.KickQueued();
++  CHECK(c.Step() == 0);
++}
++
++// A helper that lost its core in the middle: the render thread doesn't wait for it, and reads the data once itself.
++void AStuckHelperIsNotWaitedFor() {
++  CheckAhead c(TestHash);
++  Buffer a(1), b(2);
++  Frame(c, a, b);
++  c.KickQueued();
++  std::atomic<bool> stuck{false}, go{false};
++  g_while_hashing = [&] {
++    stuck = true;
++    while (!go)
++      std::this_thread::yield();
++  };
++  std::thread helper([&] { c.Step(); });
++  while (!stuck)
++    std::this_thread::yield();
++  CHECK(Reads(c, a) == 1);
++  CHECK(Reads(c, a) == 0);
++  go = true;
++  helper.join();
++  CHECK(Reads(c, a) == 0);
++  CHECK(c.Take().gave_up == 1);
++}
++
++void MoreRangesThanRecords() {
++  CheckAhead c(TestHash, 4);  // 16 sets of 4
++  std::vector<std::unique_ptr<Buffer>> all;
++  for (int i = 0; i < 500; ++i)
++    all.push_back(std::make_unique<Buffer>(i));
++  for (int frame = 0; frame < 4; ++frame) {
++    c.KickQueued();
++    while (c.Step()) {
++    }
++    int wrong = 0;
++    for (const auto &b : all)
++      wrong += Reads(c, *b) < 0;
++    CHECK(wrong == 0);
++    c.KickDone(), c.FrameDone();
++    for (int i = 0; i < 500; i += 3)
++      all[i]->Fill(1000 * frame + i);
++  }
++}
++
++// The test mode reads everything again on the render thread: a game that writes without waiting shows in the count.
++void TheTestModeFindsAGameThatDoesNotWait() {
++  CheckAhead c(TestHash);
++  c.SetVerify(true);
++  Buffer a(1), b(2);
++  Frame(c, a, b);
++  c.KickQueued(), c.KickQueued();
++  CHECK(c.Step() == 2);
++  b.Fill(9);
++  CHECK(Reads(c, a) == 1);
++  c.KickDone();
++  CHECK(Reads(c, b) == 1);  // the new data's hash, as without any of this
++  CHECK(c.Take().wrong == 1);
++}
++
++// The game, the render thread and two helpers. The game writes a buffer again only once the kick of its last use has
++// been processed, as D3D's fences let it; every draw must get the hash of what the game had written for it.
++void Threads() {
++  constexpr int kBuffers = 64, kFrames = 1500, kKicks = 6, kDraws = 12;
++  struct Draw {
++    int buffer;
++    uint32_t value;
++    bool kick, frame;
++  };
++  CheckAhead c(TestHash, 4);
++  std::vector<std::unique_ptr<Buffer>> buffers;
++  std::vector<uint32_t> value(kBuffers);
++  std::vector<uint64_t> last_use(kBuffers, 0);
++  for (int i = 0; i < kBuffers; ++i)
++    buffers.push_back(std::make_unique<Buffer>(value[i] = i, 1024 + 512 * (i % 8)));
++  std::mutex mutex;
++  std::deque<Draw> queue;
++  std::atomic<uint64_t> kicks_done{0}, frames_done{0};
++  std::atomic<int> wrong{0};
++
++  std::thread helpers[2];
++  for (auto &t : helpers)
++    t = std::thread([&] { c.Work(); });
++  std::thread render([&] {
++    std::vector<std::unique_ptr<Buffer>> want;  // indexed by the value: a buffer of each size filled with it
++    Buffer scratch(0, 8192);
++    std::minstd_rand random(7);
++    for (int frames = 0; frames < kFrames;) {
++      std::deque<Draw> batch;
++      {
++        std::lock_guard lock(mutex);
++        batch.swap(queue);
++      }
++      if (batch.empty())
++        std::this_thread::yield();
++      for (const Draw &d : batch) {
++        if (d.frame) {
++          c.FrameDone();
++          ++frames, ++frames_done;
++        } else if (d.kick) {
++          c.KickDone();
++          ++kicks_done;  // the fence
++        } else {
++          Buffer &b = *buffers[d.buffer];
++          for (size_t i = 0; i < b.size() / 4; ++i)
++            scratch.words[i].store(d.value, std::memory_order_relaxed);
++          wrong += c.Hash(b.words.data(), b.size(), true) != TestHash(scratch.words.data(), b.size());
++          if (random() % 64 == 0)
++            std::this_thread::sleep_for(std::chrono::microseconds(50));
++        }
++      }
++    }
++  });
++  std::minstd_rand random(3);
++  uint64_t kicks = 0;
++  uint32_t next = 1000;
++  auto push = [&](Draw d) {
++    std::lock_guard lock(mutex);
++    queue.push_back(d);
++  };
++  for (uint64_t frame = 0; frame < kFrames; ++frame) {
++    while (frame > frames_done + 1)  // at most one frame ahead, as render_thread::QueueFrame
++      std::this_thread::yield();
++    for (int k = 0; k < kKicks; ++k) {
++      for (int d = 0; d < kDraws; ++d) {
++        const int b = int((k * kDraws + d + random() % 3) % kBuffers);
++        // Never written while a queued draw of an unprocessed kick uses it.
++        if (random() % 3 == 0 && last_use[b] <= kicks_done)
++          buffers[b]->Fill(value[b] = next++);
++        last_use[b] = kicks + 1;
++        push({b, value[b], false, false});
++      }
++      if (random() % 8 == 0)
++        std::this_thread::sleep_for(std::chrono::microseconds(100));
++      push({0, 0, true, false});
++      ++kicks;
++      c.KickQueued();
++    }
++    push({0, 0, false, true});
++  }
++  render.join();
++  c.Stop();
++  for (auto &t : helpers)
++    t.join();
++  const CheckAhead::Report r = c.Take();
++  CHECK(wrong == 0);
++  CHECK(r.ahead > 0 && r.kept > 0 && r.own > 0);
++  std::printf("threads: %llu checks: %llu ahead, %llu kept, %llu by the render thread; helpers hashed %llu; "
++              "waited %llu times, gave up %llu\n",
++              (unsigned long long)(r.ahead + r.kept + r.own), (unsigned long long)r.ahead, (unsigned long long)r.kept,
++              (unsigned long long)r.own, (unsigned long long)r.helper, (unsigned long long)r.waited,
++              (unsigned long long)r.gave_up);
++}
++
++}  // namespace
++
++int main() {
++  OneReadPerInterval();
++  NewDataAfterAKickIsSeen();
++  KeptWhileTheGameIsAhead();
++  WrittenByTheGpuIsReadAgain();
++  HashedAheadOnceTheGameHasKicked();
++  NothingHashedTwice();
++  RewrittenAfterItWasHashedAhead();
++  WrittenByTheGpuDuringTheHash();
++  NotAllowedAhead();
++  NotAllowedAheadInAReusedRecord();
++  AStuckHelperIsNotWaitedFor();
++  MoreRangesThanRecords();
++  TheTestModeFindsAGameThatDoesNotWait();
++  Threads();
++  std::puts(g_failed ? "FAILED" : "ok");
++  return g_failed != 0;
++}
 diff --git a/app/tests/test_mgr_file_changes.cpp b/app/tests/test_mgr_file_changes.cpp
 new file mode 100644
 index 0000000..19b0b37
