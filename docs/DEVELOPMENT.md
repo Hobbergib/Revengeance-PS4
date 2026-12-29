@@ -113,15 +113,27 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
 
 ## Comparing with the PS3 version
 
-`scripts/dumps/` reads your own Xbox 360 and PS3 dumps, both extracted, and changes nothing in them.
-`compare_dumps.py` reports which of the PS3's movies have the Xbox 360's layout and which files differ,
-`collect_ui.py` zips the menu, icon and font files, `test_dumps.py` checks both on made-up data, and `AGENT.md` has the
-steps for a coding agent. The results hold game data or its file names: keep them out of git.
+`scripts/dumps/` reads your own Xbox 360 and PS3 dumps, both extracted, and changes nothing in them:
 
-What others report about the movies, not checked against a dump yet: the Xbox 360's are MPEG-1 at 1024x576 (5.3 GB in
-all), the PS3's (18.2 GB) and the PC's are 1280x720 at 20-24 Mbit/s and 29.97 fps. The PC's `ev0000.usm` is 943.51 MiB
-and the PS3's about 943 MB, so they may be the same files. A PC mod plays the Xbox 360's movies in the PC version, so
-that version of the game takes both sizes.
+- `compare_dumps.py` reports which of the PS3's movies have the Xbox 360's layout and which files differ.
+- `collect_ui.py` zips the menu, icon and font files. `compare_ui.py` reads that zip and shows the pictures that differ
+  side by side (CRILAYLA, DAT/DTT, `.wtb` of both consoles, DXT1/3/5 and ARGB8).
+- `ps3_movies.py` makes a folder with the PS3's movies under the Xbox 360's names, for `upload-data.py`.
+- `test_*.py` check them on made-up data. `AGENT.md` and `docs/AGENT-BUILD.md` have the steps for a coding agent.
+
+The results hold game data or its file names: keep them out of git.
+
+**Movies**, compared on one pair of dumps: 40 are in both versions, with the same length, frame rate, video format and
+sound layout. The PS3's are 1280x720 at about three times the bit rate, the Xbox 360's 1024x576. Whether this port plays
+the PS3's on a console is **not tested yet**. mgr-ps5 plays 1920x1080 ones in the same game: it adds memory from the
+system heap when the movie object's own heap is too small, because the game otherwise skips the movie.
+
+**Button icons:** mgr-ps5 found all of them in one 128x1024 DXT5 texture, `ui_core.dtt`'s `core.wtb`, texture 1. Not
+compared with the PS3's yet.
+
+The texture containers' layout comes from Kerilk's [noesis_bayonetta_pc](https://github.com/Kerilk/noesis_bayonetta_pc)
+(MIT) and [bayonetta_tools](https://github.com/Kerilk/bayonetta_tools) (BSD-2-Clause), the facts about icons and movies
+from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of theirs is used.
 
 ## Diagnostics
 

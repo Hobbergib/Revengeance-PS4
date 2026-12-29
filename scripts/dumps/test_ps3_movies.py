@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Checks ps3_movies.py on made-up dumps: python3 test_ps3_movies.py. No game data needed."""
+import contextlib
+import ftplib
+import importlib.util
+import io
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import ps3_movies
+from test_dumps import cpk, digest, usm, write
+
+
+def run(*args):
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        assert ps3_movies.main(list(args)) == 0
+    return said.getvalue()
+
+
+def refused(*args):
+    try:
+        ps3_movies.main(list(args))
+    except SystemExit as e:
+        assert isinstance(e.code, str), e.code
+        return e.code
+    raise AssertionError(f"accepted: {args}")
+
+
+def made(root):
+    return sorted(os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/") for d, _, names in os.walk(root)
+                  for n in names)
+
+
+def content(*path):
+    with open(os.path.join(*path), "rb") as f:
+        return f.read()
+
+
+class Console:
+    """Stands in for the PS4's FTP server: {path: content}."""
+    files = {}
+
+    def connect(self, host, port, timeout):
+        pass
+
+    login = close = quit = lambda self: None
+    voidcmd = mkd = lambda self, _: None
+
+    def retrlines(self, command, line):
+        folder = command[len("LIST "):]
+        for path, data in self.files.items():
+            if path.rpartition("/")[0] == folder:
+                line(f"-rw-rw-rw- 1 ps4 ps4 {len(data)} Jan 01 2020 {path.rpartition('/')[2]}")
+
+    def storbinary(self, command, f, blocksize):
+        self.files[command[len("STOR "):]] = f.read()
+
+
+def upload(source):
+    """The repository's own uploader against the stand-in; returns the names it sent."""
+    spec = importlib.util.spec_from_file_location("upload_data", os.path.join(HERE, "..", "upload-data.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    before, real, argv = dict(Console.files), ftplib.FTP, sys.argv
+    ftplib.FTP, sys.argv = Console, ["upload-data.py", source, "--host", "ps4"]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            module.main()
+    finally:
+        ftplib.FTP, sys.argv = real, argv
+    return sorted(p.rpartition("/")[2] for p, data in Console.files.items() if before.get(p) != data)
+
+
+def main():
+    small = dict(size=300000, width=1024, height=576)
+    with tempfile.TemporaryDirectory() as t:
+        xbox, ps3, out = (os.path.join(t, n) for n in ("Xbox 360", "MGR files/PS3 jb", "ready"))
+        write(xbox, {"default.xex": b"XEX2", "media/data000.cpk": cpk([("ui/a.dat", b"a")]),
+                     "media/movie/ev0000.usm": usm(**small), "media/movie/ev0010.usm": usm(**small),
+                     "media/movie/ev0020.usm": usm(**small), "media/movie/ev0099.usm": usm(**small),
+                     "media/movie_ui/title.usm": usm(**small)})
+        packed = usm(size=700000)
+        write(ps3, {"PS3_GAME/PARAM.SFO": b"\0PSF", "PS3_GAME/USRDIR/movie/EV0000.usm": usm(size=900000),
+                    "PS3_GAME/USRDIR/movie/ev0010.usm": usm(size=900000, frames=301),
+                    "PS3_GAME/USRDIR/data001.cpk": cpk([("movie/ev0020.usm", packed), ("snd/a.bin", b"a")]),
+                    "PS3_GAME/USRDIR/movie_ui/title.usm": usm(size=800000)})
+        before = digest(t)
+        dumps = ("--xbox", xbox, "--ps3", ps3)
+
+        said = run(*dumps, "--out", out)
+        ready = [n for n in made(out) if n != ps3_movies.MARK]
+        assert ready == ["default.xex", "media/movie/ev0000.usm", "media/movie/ev0020.usm", "media/movie_ui/title.usm"]
+        assert content(out, "media/movie/ev0000.usm") == content(ps3, "PS3_GAME/USRDIR/movie/EV0000.usm")
+        assert content(out, "media/movie/ev0020.usm") == packed  # it was inside an archive
+        assert content(out, "default.xex") == b"XEX2"
+        assert "3 movies" in said and "ev0010" in said and "301 frames" in said and "ev0099" in said, said
+        assert {p: h for p, h in digest(t).items() if not p.startswith(out)} == before
+
+        # The uploader sends those movies and nothing else, and brings the Xbox 360's back from the game folder.
+        Console.files = {}
+        assert len(upload(xbox)) == 7
+        assert upload(out) == ["ev0000.usm", "ev0020.usm", "title.usm"]
+        assert upload(xbox) == ["ev0000.usm", "ev0020.usm", "title.usm"]
+        assert Console.files["/data/MGR/game_root/media/movie/ev0000.usm"] == usm(**small)
+
+        # Again with one movie: the others are gone from the folder.
+        run(*dumps, "--out", out, "--only", "EV0000")
+        assert [n for n in made(out) if n != ps3_movies.MARK] == ["default.xex", "media/movie/ev0000.usm"]
+        assert "title" in refused(*dumps, "--out", out, "--only", "ev9999")  # says which there are
+        assert "ev0010" in refused(*dumps, "--out", out, "--only", "ev0010")
+        assert made(out) == sorted(["default.xex", "media/movie/ev0000.usm", ps3_movies.MARK])  # still there
+
+        # Never into a dump, nor into a folder that holds something else.
+        mine = os.path.join(t, "mine")
+        write(mine, {"media/movie/ev0000.usm": b"a file of the user's"})
+        for folder in (xbox, ps3, os.path.join(xbox, "media"), os.path.join(ps3, "new"), t, mine):
+            assert "--out" in refused(*dumps, "--out", folder), folder
+        assert content(mine, "media/movie/ev0000.usm") == b"a file of the user's"
+        assert "Xbox 360" in refused("--xbox", ps3, "--ps3", ps3, "--out", out)
+        assert "Xbox 360" in refused("--xbox", t, "--ps3", ps3, "--out", out)  # the folder above it: wrong places
+        assert {p: h for p, h in digest(t).items() if not p.startswith((out, mine))} == before
+    print("all OK")
+
+
+if __name__ == "__main__":
+    main()
