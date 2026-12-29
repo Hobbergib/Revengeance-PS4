@@ -2,12 +2,12 @@
 """Gets the PS3's better-looking movies of Metal Gear Rising ready for the PS4.
 
     python3 ps3_movies.py --xbox ~/mgr-build/game --ps3 "/path/to/your PS3 folder" --out ~/mgr-build/ps3-movies
-    python3 ../upload-data.py ~/mgr-build/ps3-movies --host <your PS4's IP>
+    python3 ../upload-data.py ~/mgr-build/ps3-movies --host <your PS4's IP> --dest /data/MGR/overlay
 
 Give it your own two EXTRACTED game folders; it changes nothing in them. The --out folder gets the PS3's movies under
-the Xbox 360's names, and the uploader puts them in the place of the Xbox 360's on the console. Only movies with the
-same length, frame rate, video format, sound and shape of the picture are taken. "--only ev0000" takes a single one, to
-try it first. To get the Xbox 360's movies back, upload ~/mgr-build/game again.
+the Xbox 360's names. The port plays the movies it finds in /data/MGR/overlay instead of the game's own, which stay on
+the console as they are: to get them back, delete that folder. Only movies with the same length, frame rate, video
+format, sound and shape of the picture are taken. "--only ev0000" takes a single one, to try it first.
 
 In the --out folder the movies are links to your PS3 folder where the system allows it, and take no space. They are the
 game's: use them on your own console, don't publish them. Needs Python 3.8 or newer, nothing else.
@@ -127,14 +127,12 @@ def main(argv=None):
 
     if os.path.isdir(os.path.join(a.out, "media")):  # of an earlier run: check_out saw this tool's mark
         shutil.rmtree(os.path.join(a.out, "media"))
-    program = os.path.join(a.out, "default.xex")
+    program = os.path.join(a.out, "default.xex")  # earlier versions of this tool put it there
     if os.path.lexists(program):
         os.remove(program)
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, MARK), "w", encoding="utf-8") as f:
         f.write("Made by ps3_movies.py: the PS3's movies under the Xbox 360's names.\n" + "\n".join(taken) + "\n")
-    # The uploader wants the program too. The console already has it, so it isn't sent again.
-    place(dict(path=os.path.join(a.xbox, "default.xex"), packed=False), program)
     for movie in taken:
         place(ps3[movie], os.path.join(a.out, *xbox[movie]["rel"].split("/")))
 

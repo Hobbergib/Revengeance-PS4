@@ -8,6 +8,9 @@ extras ($SystemUpdate, AvatarAssetPack, nxeart) are not needed by the game and a
 
     py scripts/upload-data.py [source] --host <your PS4's IP> [--port 2121] [--dest /data/MGR/game_root]
 
+--dest /data/MGR/overlay: files that the port reads in place of the game's own, such as the PS3's movies
+(scripts/dumps/ps3_movies.py). The game's own files stay.
+
 source defaults to \\\\wsl.localhost\\Ubuntu\\home\\<user>\\mgr-build\\game (the WSL user from %USERNAME% lowercased, or
 MGR_WSL_USER); --host defaults to PS4_HOST. The data is your game: never upload it anywhere else.
 """
@@ -19,6 +22,7 @@ import sys
 import time
 
 GAME_ENTRIES = ("default.xex", "media")
+GAME_ROOT = "/data/MGR/game_root"
 
 
 def remote_sizes(ftp, path):
@@ -53,12 +57,13 @@ def main():
     ap.add_argument("source", nargs="?", default=rf"\\wsl.localhost\Ubuntu\home\{user}\mgr-build\game")
     ap.add_argument("--host", default=os.environ.get("PS4_HOST"), help="the PS4's IP address (default: PS4_HOST)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PS4_FTP_PORT", "2121")))
-    ap.add_argument("--dest", default="/data/MGR/game_root")
+    ap.add_argument("--dest", default=GAME_ROOT)
     a = ap.parse_args()
     if not a.host:
         ap.error("give your PS4's address: --host <IP> (or set PS4_HOST)")
-    if not os.path.isfile(os.path.join(a.source, "default.xex")):
-        sys.exit(f"no default.xex in {a.source} (extract your disc there: upstream's tools/extract_iso.py)")
+    if a.dest.rstrip("/") == GAME_ROOT and not os.path.isfile(os.path.join(a.source, "default.xex")):
+        sys.exit(f"no default.xex in {a.source}: extract your disc there (upstream's tools/extract_iso.py). The PS3's "
+                 "movies go to a folder of their own: --dest /data/MGR/overlay")
 
     plan = []  # (local path, remote folder, name, size)
     for entry in GAME_ENTRIES:
@@ -73,6 +78,8 @@ def main():
             for f in sorted(files):
                 p = os.path.join(d, f)
                 plan.append((p, rdir, f, os.path.getsize(p)))
+    if not plan:
+        sys.exit(f"nothing to send in {a.source}: it has no media folder")
     total = sum(s for *_, s in plan)
     print(f"{len(plan)} files, {total / 2**30:.2f} GB -> ftp://{a.host}:{a.port}{a.dest}", flush=True)
 

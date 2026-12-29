@@ -85,8 +85,8 @@ it after `Initialize()`, on read-only devices only. Setting `vfs_overlay` (strin
 `SRC/sdk/src/filesystem/CMakeLists.txt` and the files of task 3 (PS4: `vfs_patches = "/app0/patches"`).
 
 **The format** (`<game path>.rxpatch`, little-endian): `RXPATCH1`; u32 ranges, u32 0; u64 original size, u64 patched size;
-u64 offset, length and FNV-1a 64 of the part of the original that must match; u64 0 (64 bytes so far); then per range u64
-offset, length, place of its bytes in this file. Ranges are sorted, don't overlap and lie in the patched size; the ones
+u64 offset, length and FNV-1a 64 of the part of the original that must match; u64 FNV-1a 64 of these 56 bytes and the
+ranges' table (64 bytes so far); then per range u64 offset, length, place of its bytes in this file. Ranges are sorted, don't overlap and lie in the patched size; the ones
 past the original's end cover it without a gap.
 
 **Interfaces:**

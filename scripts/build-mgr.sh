@@ -5,6 +5,10 @@
 #   scripts/build-mgr.sh codegen      the game's C++ from your default.xex (app/generated)
 #   scripts/build-mgr.sh shaders      the game's shaders from your media/data000.cpk (SPIR-V cache)
 #   scripts/build-mgr.sh app          the eboot (game code + SDK + Renut/plume Vulkan + RADV)
+#   scripts/build-mgr.sh pkg          out/MGR-vXX.YY.pkg (MGR_VERSION=XX.YY), with the PS3 icons if you made them
+#
+# MGR_LTO=1 for app and pkg: the game's code and the renderer optimized as one program (LTO), in a build folder and a
+# package (MGR-vXX.YY-lto.pkg) of their own.
 #
 #   ~/mgr-build/src/mgr-nx-deko   upstream checkout (tuancapoo/mgr-nx-deko), branch ps4
 #   ~/mgr-build/src/rexglue-sdk   rexglue-sdk v0.10.0 (c94f5eb): the third-party sources the fork
@@ -14,6 +18,8 @@
 #   ~/mgr-build/build-sdk         the CMake build of the SDK for the PS4
 #   ~/mgr-build/build-host        the host build of the SDK (code generator)
 #   ~/mgr-build/build-xenos       XenosRecomp (host)
+#   ~/mgr-build/patches           changed parts of the game's files, for the package (or MGR_PATCHES=<folder>): the PS3
+#                                 icons of scripts/dumps/ps3_icons.py (game data: never distribute)
 #   ~/mgr-build/shaders           the shader containers and the SPIR-V cache (game data: never distribute)
 #
 # A second tree for an A/B build (2026-11-04, the optimised codegen): MGR_SRC=<a copy of the checkout>,
@@ -26,6 +32,9 @@ UP="$MGR/src/rexglue-sdk"
 GAME="${MGR_GAME:-$MGR/game}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$MGR/logs"
+LTO=OFF SUFFIX=""
+if [ "${MGR_LTO:-0}" = 1 ]; then LTO=ON SUFFIX="-lto"; fi
+APP_BUILD="${MGR_APP_BUILD:-$MGR/build-app$SUFFIX}"
 
 # The fork's own third-party files (the patched FFmpeg ones) win over upstream's.
 if [ ! -f "$SRC/sdk/thirdparty/fmt/CMakeLists.txt" ]; then
@@ -146,18 +155,18 @@ app)
     [ -f "$SRC/app/generated/default/sources.cmake" ] || { echo "run '$0 codegen' first" >&2; exit 1; }
     CACHE="$MGR/shaders/renut_gpu/shader_cache.cpp"
     [ -f "$CACHE" ] || { echo "run '$0 shaders' first" >&2; exit 1; }
-    B="${MGR_APP_BUILD:-$MGR/build-app}"
-    echo "== configure"
+    B="$APP_BUILD"
+    # Each generated chunk takes ~1.5 GB of RAM to compile.
+    mem_mb=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1024 ))
+    JOBS=$(( mem_mb / 1500 )); [ "$JOBS" -lt 1 ] && JOBS=1; [ "$JOBS" -gt "$(nproc)" ] && JOBS=$(nproc)
+    echo "== configure (LTO $LTO)"
     ps4_cmake -S "$SRC/app" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PROJECT_sa2_INCLUDE="$PS4_KIT/ps4-kit.cmake" -DPS4_KIT_NETFS=OFF \
         -DREXSDK_DIR="$SRC/sdk" -DREXGLUE_PLATFORM_PS4=ON -DREXGLUE_BUILD_HOST_TOOLS=OFF -DREXGLUE_USE_VULKAN=ON \
         -DREXGLUE_ENABLE_TRACY=OFF -DREXGLUE_BUILD_TESTS=OFF -DMGR_RENUT_RENDERER=ON \
         -DBANJO_RENUT_SHADER_CACHE_CPP="$CACHE" -DRENUT_SHADER_DUMP_DIR="$MGR/shaders/containers" \
-        -DRENUT_ASSETS_DIR="$GAME" \
+        -DRENUT_ASSETS_DIR="$GAME" -DMGR_PS4_LTO=$LTO -DMGR_PS4_LTO_JOBS="$JOBS" \
         > "$MGR/logs/configure-app.log" 2>&1 || { tail -40 "$MGR/logs/configure-app.log"; exit 1; }
-    # Each generated chunk takes ~1.5 GB of RAM to compile.
-    mem_mb=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1024 ))
-    JOBS=$(( mem_mb / 1500 )); [ "$JOBS" -lt 1 ] && JOBS=1; [ "$JOBS" -gt "$(nproc)" ] && JOBS=$(nproc)
     echo "== build (${MGR_TARGETS:-sa2_eboot}, -j$JOBS)"
     ninja -C "$B" -k 0 -j"$JOBS" ${MGR_TARGETS:-sa2_eboot} > "$MGR/logs/build-app.log" 2>&1 \
         || { grep -E "error:|FAILED|undefined symbol|missing module" "$MGR/logs/build-app.log" | head -80; exit 1; }
@@ -165,10 +174,13 @@ app)
     ;;
 pkg)
     # out/MGR-vXX.YY.pkg (MGR_VERSION=00.01). The game itself is not in it: copy your extracted disc to the
-    # console's /data/MGR/game_root (default.xex + media/).
+    # console's /data/MGR/game_root (default.xex + media/). The PS3 icons are, if you made them: then the package
+    # holds pictures of the game, and is for your own console only.
     VERSION="${MGR_VERSION:-00.00}"
-    EBOOT="${MGR_APP_BUILD:-$MGR/build-app}/sa2_eboot/eboot.bin"
+    EBOOT="$APP_BUILD/sa2_eboot/eboot.bin"
     [ -f "$EBOOT" ] || { echo "no $EBOOT: run '$0 app' first" >&2; exit 1; }
+    PATCHES="${MGR_PATCHES:-$MGR/patches}"
+    [ -z "${MGR_PATCHES:-}" ] || [ -d "$PATCHES" ] || { echo "no folder $PATCHES (MGR_PATCHES)" >&2; exit 1; }
     STAGE="$MGR/stage"
     rm -rf "$STAGE"
     mkdir -p "$STAGE/sce_sys"
@@ -181,12 +193,22 @@ pkg)
             "$SRC/app/icon_mgr.jpg" "$STAGE/sce_sys/icon0.png"
     fi
     [ -f "$HERE/sce_sys/pic1.png" ] && cp "$HERE/sce_sys/pic1.png" "$STAGE/sce_sys/"
+    if [ -d "$PATCHES" ]; then
+        (cd "$PATCHES" && find . -name '*.rxpatch' -print0 | tar --null -cf - -T -) | tar -xf - -C "$STAGE" \
+            --one-top-level=patches
+    fi
+    icons="$STAGE/patches/media/data000.cpk.rxpatch"
+    if [ -f "$icons" ]; then
+        echo "== with the PS3 icons ($(du -h "$icons" | cut -f1)): for your own console only, don't publish it"
+    else
+        echo "== without the PS3 icons (scripts/dumps/ps3_icons.py makes them from your dumps)"
+    fi
     PKG="$(bash "$PS4_KIT/scripts/make-pkg.sh" "$STAGE" MGRR00001 "Metal Gear Rising: Revengeance" "$VERSION" MGR \
         "$PSB/out" | tail -1)"
     mkdir -p "$HERE/out" "$MGR/oelf"
-    cp "$PKG" "$HERE/out/MGR-v$VERSION.pkg"
-    cp "${MGR_APP_BUILD:-$MGR/build-app}/sa2" "$MGR/oelf/v$VERSION.elf" 2>/dev/null || true
-    ls -la "$HERE/out/MGR-v$VERSION.pkg"
+    cp "$PKG" "$HERE/out/MGR-v$VERSION$SUFFIX.pkg"
+    cp "$APP_BUILD/sa2" "$MGR/oelf/v$VERSION$SUFFIX.elf" 2>/dev/null || true
+    ls -la "$HERE/out/MGR-v$VERSION$SUFFIX.pkg"
     ;;
 *)
     echo "usage: $0 sdk|host|codegen|shaders|app|pkg" >&2

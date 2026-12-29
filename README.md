@@ -17,7 +17,8 @@
   <a href="https://github.com/iHaiDeeZ/MGR-PS4/releases/latest"><b>⬇ Get the latest release</b></a> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="#controls">Controls</a> ·
-  <a href="#the-quick-menu">Quick menu</a> ·
+  <a href="#the-ps3s-buttons-and-movies">PS3 buttons and movies</a> ·
+  <a href="#settings">Settings</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="https://discord.gg/fqjMs9gDJh">Discord</a> ·
   <a href="CREDITS.md">Credits</a>
@@ -37,8 +38,9 @@ GPU.
 It's a full x86-64 conversion: none of the Switch port's ARM code (fiber assembly, fault decoding, NEON rewrites) is
 carried over. The PS4 runs the SDK's x86-64 paths, built for its Jaguar CPU, with a PS4 platform layer of its own.
 
-It installs as an app on the home screen and plays with a DualShock 4. **Holding the touch pad**
-down opens a quick menu for the resolution, the upscaling and a frame counter.
+It installs as an app on the home screen and plays with a DualShock 4, like any other PS4 game: no menu of the port's
+own, no overlays. If you also own the **PS3 version**, its **PlayStation button pictures** and its **sharper movies**
+can go in, made from your own copy.
 
 **You bring your own game.** Nothing copyrighted is in this repository or its releases: no game code, art or sound.
 The package you build holds code made from your `default.xex`, so it's for your console only.
@@ -56,19 +58,22 @@ The package you build holds code made from your `default.xex`, so it's for your 
 - The game's own saves, kept in `/data/MGR/mgr` across updates.
 
 **Sharp and smooth**
-- Rendered at **720p** by default (360p to 1080p in the menu) and upscaled to the TV's 1080p with **FSR 1** (AMD's
-  EASU + RCAS, three sharpness levels) or bilinear.
+- Rendered at a fixed **720p**, the game's own resolution, and scaled to the TV's 1080p with **FSR 1** (AMD's EASU +
+  RCAS). 1080p is a [setting](#settings).
+- The goal is a **locked 60**. The log counts every late frame, so each version can be compared with the last.
 - Menus at 60 fps, gameplay at 47 to 60 in the tests so far. Real-time cutscenes run at 30, as the game sets them.
 - The 360's clock on the PS4's time stamp counter (since v00.09): the game runs at its normal speed, with no frame
   skipping.
 
-**Couch-friendly**
-- The quick menu changes the picture while you play, and remembers it.
-- A frame counter: frames a second, or the frame, game, render-thread and GPU times.
+**At home on a PlayStation**
+- The PS3 version's button pictures and controller screens in all 7 languages, from your own PS3 copy, built into your
+  package.
+- The PS3 version's movies (1280x720 at about three times the bit rate, not 1024x576), read from a folder of their own.
+- Your copy of the game on the console stays as it is with both.
 
 **When something goes wrong**
 - A log for every session, ps4-kit's boot trace and its crash log (with the crashing thread's stack) in `/data/MGR/`.
-- Diagnostics you can switch off in the menu: a report of the game's long waits with a check of its clock, and an
+- In the log: the late frames, the game's long waits and a check of its clock. For developers, a frame counter and an
   8-second CPU profile of every thread.
 
 ## Status
@@ -79,6 +84,7 @@ The package you build holds code made from your `default.xex`, so it's for your 
 | Frame rate | menus 60; gameplay 47-60 fps (v00.07, rendering at 1080p); real-time cutscenes 30, the game's own |
 | Game speed | v00.07 and v00.08 ran too fast at high frame rates: fixed in v00.09, **not confirmed on a console yet** |
 | Story movies | stalled and started again in v00.07 and v00.08 (the same cause): fixed in v00.09, **not confirmed yet** |
+| PS3 buttons and movies | built and checked on a PC, **not tried on a console yet** |
 | Tested on | one PS4 with GoldHEN |
 
 ## Getting started
@@ -118,7 +124,10 @@ code generator's configuration is made for that file. Other versions aren't supp
    python3 ~/mgr-build/src/mgr-nx-deko/tools/extract_iso.py "/path/to/your.iso" -o ~/mgr-build/game
    ```
 
-3. Build, from this repository's folder:
+3. If you have the PS3 version, make its button pictures ready (see
+   [The PS3's buttons and movies](#the-ps3s-buttons-and-movies)).
+
+4. Build, from this repository's folder:
 
    ```bash
    bash scripts/build-mgr.sh host
@@ -131,9 +140,9 @@ code generator's configuration is made for that file. Other versions aren't supp
    `host` builds the code generator and the shader translator, `codegen` writes the game's C++ from your
    `default.xex`, `shaders` translates the shaders of your `data000.cpk`, `app` compiles the eboot (about 1.5 GB of
    RAM per compile job) and `pkg` makes **`out/MGR-v00.10.pkg`** (title ID `MGRR00001`, about 115 MB: the game's
-   files aren't in it).
+   files aren't in it, but for the button pictures if you made them).
 
-4. Copy your game (`default.xex` and `media/`, 7.3 GB) to the console's `/data/MGR/game_root`, with GoldHEN's FTP server
+5. Copy your game (`default.xex` and `media/`, 7.3 GB) to the console's `/data/MGR/game_root`, with GoldHEN's FTP server
    on. From Linux:
 
    ```bash
@@ -146,7 +155,7 @@ code generator's configuration is made for that file. Other versions aren't supp
    py scripts/upload-data.py --host YOUR_PS4_IP
    ```
 
-5. Copy the package to the console (FTP to `/data/pkg`) and install it with GoldHEN's **Package Installer**.
+6. Copy the package to the console (FTP to `/data/pkg`) and install it with GoldHEN's **Package Installer**.
 
 > **Tip:** an interrupted upload resumes where it stopped: files already on the console with the same size are
 > skipped.
@@ -170,6 +179,34 @@ In it, run the same commands without `sudo`. `docker start -ai mgr-build` opens 
 
 </details>
 
+## The PS3's buttons and movies
+
+The Xbox 360 version shows Xbox buttons. If you own the PS3 version too, take its button pictures and movies from your
+own copy, extracted to a folder (the one with `PS3_GAME` in it). Both tools only read your two copies. What they make
+is from the game: keep it for your own console.
+
+**Button pictures** go into the package. Run this before `build-mgr.sh pkg`:
+
+```bash
+python3 scripts/dumps/ps3_icons.py --xbox ~/mgr-build/game --ps3 "/path/to/your PS3 folder" --out ~/mgr-build/patches
+```
+
+They are the PS3's own, unchanged, with the PS3's places on the screen. Without this step the package shows the
+Xbox 360's.
+
+**Movies** go to a folder of their own on the console, up to 18 GB of them. The port plays those it finds there and
+the game's own for the rest:
+
+```bash
+python3 scripts/dumps/ps3_movies.py --xbox ~/mgr-build/game --ps3 "/path/to/your PS3 folder" --out ~/mgr-build/ps3-movies
+```
+
+```bash
+python3 scripts/upload-data.py ~/mgr-build/ps3-movies --host YOUR_PS4_IP --dest /data/MGR/overlay
+```
+
+Add `--only ev0000` to the first command to try a single movie. To go back, delete `/data/MGR/overlay`.
+
 ## Controls
 
 | DualShock 4 | Xbox 360 controller |
@@ -183,26 +220,21 @@ In it, run the same commands without `sudo`. `docker start -ai mgr-build` opens 
 | L3 / R3 | Stick buttons |
 | D-pad | D-pad |
 | L3 + R3 (Ripper Mode) | Both stick buttons |
-| **Touch pad (hold down)** | Open or close the quick menu |
 
-## The quick menu
+The touch pad does nothing.
 
-**Hold the touch pad** down for a moment while playing (again, or **Circle**, to close it). A short click does nothing.
-The D-pad or the left stick moves, **Cross** picks.
-Changes apply at once and are saved to `/data/MGR/mgr.toml` when the menu closes. The game keeps running behind the
-menu, though your pad doesn't reach it while the menu is open: pause with **OPTIONS** first.
+## Settings
 
-| Row | Choices |
-|---|---|
-| Resolution | 360p, 480p, **720p**, 1080p |
-| Upscaling | **FSR 1**, Bilinear |
-| Sharpness (with FSR 1) | Soft, Medium, **Sharp** |
-| Frame counter | Off, **FPS**, Detailed (the frame, game, render-thread and GPU times) |
-| Log the game's long waits | **On**, Off: every 30 s, the guest threads waiting 2 s or more and the game's clock against real time, in the log |
-| Record a CPU profile | 8 s of play after the menu closes, every thread, to `/data/MGR/profiles/` |
-| Close | Saves the settings |
+The game needs none. `/data/MGR/mgr.toml`, written on the first start, lists them with an explanation; edit it over
+FTP. Every setting is read when the game starts.
 
-The defaults are in bold.
+| Setting | Default | What |
+|---|---|---|
+| `sa2_render_height_handheld` and `sa2_render_height_docked` | 720 | The resolution the game is drawn at, always the same one. 1080 needs about twice the GPU time; whether it holds 60 isn't measured yet. Set both |
+| `renut_fsr` | true | FSR 1 below 1080; false = plain scaling |
+| `renut_fsr_sharpness` | 0.2 | 0.0 = the sharpest, 2.0 = the softest |
+| `mgr_frame_counter` | 0 | For developers: 1 = frames a second, 2 = with the frame, game, render-thread and GPU times |
+| `mgr_profile_button` | false | For developers: holding the touch pad records 8 s of every thread to `/data/MGR/profiles/` |
 
 ## Your files
 
@@ -210,13 +242,14 @@ Everything sits in **`/data/MGR/`**:
 
 - `game_root/`: your game (`default.xex` and `media/`), copied there by you
 - `mgr/`: the Xbox 360 profile and your saves
-- `mgr.toml`: the settings (the quick menu writes it)
+- `overlay/`: files the port reads in place of the game's, such as the PS3's movies (you make this folder)
+- `mgr.toml`: the [settings](#settings)
 - `logs/mgr_NNN.log`: one log for every session
 - `boot-trace.log`, `crash.log`: ps4-kit's start-up trace and crash record
 - `cache/`, `pipeline_list.bin`: the game folder's index and the Vulkan pipeline caches
 - `shader_capture/`: shaders the game made that the build didn't have (attach them to a report: they go into the
   next build)
-- `profiles/`: the CPU profiles recorded from the menu
+- `profiles/`: the CPU profiles
 
 ## FAQ
 
@@ -233,6 +266,10 @@ The game draws its real-time cutscenes at 30, on the 360 too. Menus and gameplay
 **Why does it dip below 60 in big fights?**
 The PS4's CPU is the limit there: the game's own threads and the renderer's. A lower resolution helps less than you'd
 think.
+
+**I still see Xbox buttons.**
+The package was built without the PS3's pictures, or your `data000.cpk` isn't the one they were made from. The log's
+`[patch]` lines say which.
 
 **The game ran too fast, and the story movies kept stopping.**
 That was v00.07 and v00.08: the 360's clock ran at a multiple of real time on the PS4. v00.09 counts the CPU's time
@@ -256,8 +293,8 @@ what you were doing, your PS4 model and firmware.
 | Renderer | Renut (the game's D3D calls) on plume's Vulkan back end, Mesa RADV through ps4-kit, VideoOut swapchain at 1920x1080; FSR 1 in the present |
 | Shaders | XenosRecomp turns the game's 1,202 shader containers into SPIR-V at build time; RADV's pipelines are cached in `/data/MGR` |
 | Sound | `sceAudioOut`, 48 kHz float stereo, one 360 audio frame (256 samples) at a time |
-| Pad | `scePad` (DualShock 4) with rumble; the same pad drives the menu through ImGui |
-| Files | `/data/MGR/game_root` is the game disc; the 360's storage is `/data/MGR/mgr` |
+| Pad | `scePad` (DualShock 4) with rumble |
+| Files | `/data/MGR/game_root` is the game disc, with `/data/MGR/overlay` in front of it and the package's `patches/` applied; the 360's storage is `/data/MGR/mgr` |
 
 Bugs found on the way that matter for other ports of this SDK:
 
@@ -282,7 +319,6 @@ Bugs found on the way that matter for other ports of this SDK:
 ## Good to know
 
 - v00.09's clock fix hasn't been confirmed on a console yet (see [Status](#status)).
-- The game keeps running while the quick menu is open.
 - Save in the game; there are no save states. Your saves carry over to new versions.
 - Only one PS4 has been tested so far. Reports from other models, and from the PS4 Pro, are welcome.
 

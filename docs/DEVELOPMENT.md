@@ -63,15 +63,37 @@ assembly, fault decoding, NEON) is carried over.
 | `sdk/src/core/clock_posix.cpp` (PS4 branch) | host ticks = the TSC (`sceKernelGetTscFrequency` + `rdtsc`) |
 | `sdk/src/audio/ps4/ps4_audio_system.cpp` | one `sceAudioOut` port, 48 kHz float stereo, 256-sample grain (one 360 audio frame), paced by the blocking output; 5.1 folded with the SDK's `StereoFold`; `audio_mute` |
 | `sdk/src/input/ps4/ps4_input_driver.cpp` | DS4 through `scePad`, slot n = the n-th signed-in user; Options tapped is Start (sent when it is released), held for 0.4 s Back; the touch pad is not passed to the game; rumble; the SDL driver's keystroke logic |
-| `sdk/include/rex/ui/ps4_imgui_input.h` | the DS4 for the SDK's ImGui (Cross accepts, Circle goes back); the game gets a neutral pad while a window has the navigation focus |
+| `sdk/include/rex/ui/ps4_imgui_input.h` | the DS4 for the SDK's ImGui (Cross accepts, Circle goes back); the game gets a neutral pad while a window has the navigation focus. No window of this port takes it |
+| `sdk/src/filesystem/file_patch.{h,cpp}`, `devices/host_path_*.cpp` | the user's PS3 movies and icons in front of the game's own files (["Changed files"](#changed-files)); on every platform |
 | `sdk/src/ui/window_ps4.cpp`, `windowed_app_context_ps4.cpp`, `windowed_app_main_ps4.cpp`, `include/rex/ui/surface_ps4.h` | a 1920x1080 VideoOut window, always focused; the UI loop on a condition variable; `main` leaves through `exit()` |
 | `sdk/cmake/rexglue_ps4.cmake` | the runtime linked whole-archive, the PS4 system libraries (ScePad, SceUserService, SceAudioOut) |
 | `sdk/src/system/wait_report.cpp` | the `[waits]` and `[clock]` report (below) |
-| `app/mgr_src/mgr_ps4.cpp`, `mgr_ps4_menu.{h,cpp}` | the data folder, the frame counter and the quick menu (the touch pad held for 0.4 s). `app/tests/run_mgr_ps4_quick_menu_test.sh` runs the real pad driver and menu on the PC with a simulated pad |
+| `app/mgr_src/mgr_ps4.cpp`, `mgr_ps4_dev.{h,cpp}` | the data folder; the developers' frame counter and profile button, which don't exist unless `mgr.toml` asks for them. The port has no menu. `app/tests/run_mgr_ps4_pad_test.sh` runs the real pad driver and this on the PC with a simulated pad |
 
 Link details: zstd's trace hooks are off (`ZSTD_TRACE=0`: create-fself refuses weak undefined symbols, so they would
 become imports), `--undefined=getaddrinfo` (the kit's DNS wrap without netfs), and the export caller is a `__thread`
 variable (an `extern thread_local` gives create-fself a weak `_ZTH` import).
+
+### Changed files
+
+Two settings let a port change the game's files and leave the user's copy as it is. They work for any game of this SDK
+with its files in a folder (not with an asset pack), and only on read-only folders, so never on saves:
+
+- `vfs_overlay = "<folder>"`: a folder laid out as the game's. Its files are read in place of the game's; what the game
+  doesn't have is left out. Here `/data/MGR/overlay`, for the PS3's movies.
+- `vfs_patches = "<folder>"`: `<game file>.rxpatch` files, which change parts of a large file. Here the package's
+  `patches/`, for the PS3's button pictures in `data000.cpk` (14.8 MB, not 460). `scripts/dumps/cpk_patch.py` makes one
+  for any CRI `.cpk`.
+
+Both are applied once at the start, with an `[overlay]` or `[patch]` line in the log for each file. A patch names the
+size of the file it was made for and the checksum of a part of it; one that doesn't fit is left out, and the game's own
+file is read. The caches above the file (read-ahead, ranges) see the changed file and need no knowledge of it.
+
+An `.rxpatch` is little-endian: `RXPATCH1`; u32 number of ranges, u32 0; u64 original size, u64 patched size; u64
+offset, length and FNV-1a 64 of the checked part (for a `.cpk`, its index); u64 FNV-1a 64 of these 56 bytes and the
+table; then for each range u64 offset in the patched file, u64 length, u64 place in the patch. Ranges are sorted and
+don't overlap. `app/tests/run_mgr_file_changes_test.sh` has the tests; built with `KEEP=<program>`, it is also the
+reader that `READER=<program> python3 scripts/dumps/test_ps3_icons.py` checks the Python side against.
 
 ## Code generation
 
@@ -92,15 +114,16 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
   can differ from the fused one in its last bit; Xenia does the same on CPUs without FMA.
 - The host generator embeds `sdk/resources/templates` when it is built: after a template change, run
   `scripts/build-mgr.sh host` before the codegen.
-- Not done yet: LTO across the generated units. The kit links with OpenOrbis's `ld.lld` of LLVM 12, which can't read
-  clang 21's bitcode. `ld.lld-21` can: with stand-in game code, the port's own units built with `-flto=thin` link with
-  it, and `create-fself` and `check-oelf` accept the result. Not run on a console.
+- LTO (`MGR_LTO=1` for `build-mgr.sh app` and `pkg`; CMake's `MGR_PS4_LTO`) optimizes the game's code, the port's and
+  the renderer's as one program, as the Switch build does: thin LTO in a build folder of its own (`build-app-lto`), the
+  package is `MGR-vXX.YY-lto.pkg`. The kit links with OpenOrbis's `ld.lld` of LLVM 12, which can't read clang 21's
+  bitcode, so `ld.lld-21` links this one. Built with stand-in game code only, not run on a console: off by default.
 
 ## Renderer
 
 - plume's PS4 branches: a headless surface, `ps4kit::vk_get_instance_proc_addr`, the VideoOut 1920x1080 swapchain.
-  Renut's native window is the VideoOut window. The SDK's ImGui (the only copy, as on the Switch) draws the quick
-  menu and the frame counter in Renut's overlay, over every presented frame.
+  Renut's native window is the VideoOut window. The SDK's ImGui (the only copy, as on the Switch) draws the
+  developers' frame counter in Renut's overlay, over every presented frame; it is off by default.
 - With Renut, `ConfigureRuntime` clears the SDK's graphics system, so the SDK's own Vulkan presenter is unused.
 - FSR 1 (`app/src/renut_engine/gpu/backend/present.cpp`, `video.cpp`, `shaders/host/fsr_{easu,rcas}_ps.hlsl`): EASU
   upscales the frame into a target of the back buffer's size, RCAS sharpens it onto the back buffer and applies the
@@ -119,7 +142,9 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
 - `compare_dumps.py` reports which of the PS3's movies have the Xbox 360's layout and which files differ.
 - `collect_ui.py` zips the menu, icon and font files. `compare_ui.py` reads that zip and shows the pictures that differ
   side by side (CRILAYLA, DAT/DTT, `.wtb` of both consoles, DXT1/3/5 and ARGB8).
-- `ps3_movies.py` makes a folder with the PS3's movies under the Xbox 360's names, for `upload-data.py`.
+- `ps3_movies.py` makes a folder with the PS3's movies under the Xbox 360's names, for `upload-data.py --dest
+  /data/MGR/overlay`.
+- `ps3_icons.py` makes `data000.cpk.rxpatch` with the PS3's button pictures and layouts, for `build-mgr.sh pkg`.
 - `test_*.py` check them on made-up data. `AGENT.md` and `docs/AGENT-BUILD.md` have the steps for a coding agent.
 
 The results hold game data or its file names: keep them out of git.
@@ -140,9 +165,15 @@ has one `.uid` that differs.
 A `.uid` is a screen's layout, big-endian on both: four counts and their four offsets, then 1/60 as a float; 432 bytes a
 part (a group, picture or text: x and y first, its parent's index in word 17, its kind in word 100, its own data's
 offset in word 104); pairs of a number and the part it stands for; 64-byte groups of such numbers; a last list. The
-PS3's three controller screens have up to three parts fewer, in other places, but the same numbers in the same order,
-so they should fit the Xbox 360's program. An icon's size comes from the `.uvd`, not from here: the Xbox 360's
-`core0005.uid` has the PS3's size for the controller.
+PS3's three controller screens have up to three parts fewer, in other places, but the same numbers in the same order, so
+they should fit the Xbox 360's program (**not tried on a console yet**). An icon's size comes from the `.uvd`, not from
+here: the Xbox 360's `core0005.uid` has the PS3's size for the controller.
+
+`ps3_icons.py` takes the PS3's `.uvd` and `.uid` as they are and writes the PS3's pictures the Xbox 360's way: blocks in
+32x32 tiles, bytes swapped in pairs, a D3D texture header with the new size and pitch. Pictures that look the same on
+both stay the Xbox 360's. The new archives go uncompressed behind the end of `data000.cpk`, whose index points to them
+(181 of its 3163 files are stored that way on the disc). With the menu files of one pair of dumps, all 42 archives (three menus,
+seven languages) read back equal to the PS3's, byte for byte.
 
 The texture containers' layout comes from Kerilk's [noesis_bayonetta_pc](https://github.com/Kerilk/noesis_bayonetta_pc)
 (MIT) and [bayonetta_tools](https://github.com/Kerilk/bayonetta_tools) (BSD-2-Clause), the facts about icons and movies
@@ -155,16 +186,21 @@ from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of
   the nearest symbol from `llvm-nm`).
 - `[movie]` lines: every `*.usm` the game opens (`opened (N MB)`), then `reads ended` or `reads STOPPED before its end`
   with how far it was read, once nothing was read from it for 3 s (plain and scatter reads).
-- `[waits]` (`kernel_wait_report`, the menu's "Log the game's long waits"; period `kernel_wait_report_s`, 30 s): each
+- `[pace]`, every 10 s: the resolution, the frames, how many were late (longer than one refresh of the TV) and how many
+  of those by two refreshes or more, the longest, and the game thread's, render thread's and GPU's time a frame. A
+  locked 60 is 0 late; the real-time cutscenes run at 30 by design, so there every frame counts. `frame_pace.h` counts
+  them (`app/tests/test_mgr_frame_pace.cpp`).
+- `[overlay]`, `[patch]`: which of the game's files are changed, and why one isn't.
+- `[waits]` (`kernel_wait_report`; period `kernel_wait_report_s`, 30 s): each
   guest wait (`XObject::Wait`, `WaitMultiple`, `SignalAndWait`, `XThread::Delay`) records its objects, kind, timeout,
   whether it is alertable, the guest `lr` (0 in the optimised flavour, which elides `lr` stores) and the host address
   of the kernel export's caller (`REX_HOOK` stores `__builtin_return_address(0)`). Every period the log lists each
   guest thread waiting 2 s or more.
 - `[clock]`: once, the host tick rate and what `clock_getres` says; every period, the guest time against real time
   (`1.000x` when right).
-- The CPU profile (the menu's button): ps4-kit's burst profiler samples every thread for 8 s into
-  `/data/MGR/profiles/profile_<n>.txt`, numbered per session (each session's first overwrites `profile_1.txt`).
-  `ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/vXX.YY.elf` names the functions.
+- The CPU profile (`mgr_profile_button = true` in `mgr.toml`, then hold the touch pad): ps4-kit's burst profiler samples
+  every thread for 8 s into `/data/MGR/profiles/profile_<n>.txt`, numbered per session (each session's first overwrites
+  `profile_1.txt`). `ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/vXX.YY.elf` names the functions.
 
 ## History
 
@@ -179,7 +215,7 @@ from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of
 | v00.07 | The rebuilt generator, the PS4's bare macro forms, the unfused multiply-adds: heavy play 47-49 fps at 1080p (game thread 16-21 ms a frame, against 33-35 in v00.05), up to 60 elsewhere |
 | v00.08 | The `[waits]` report, the `[movie]` line on scatter reads, the PC's census counters off (an atomic add per kernel call on one shared counter) |
 | v00.09 | The clock on the TSC: the game ran too fast and the story movies stalled (below) |
-| next | The quick menu moved from L3+R3 to holding the touch pad, and Back from the touch pad to holding OPTIONS (`libScePad` does not report Share): L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened ([issue 2](https://github.com/iHaiDeeZ/MGR-PS4/issues/2)). Not tried on a console yet |
+| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened ([issue 2](https://github.com/iHaiDeeZ/MGR-PS4/issues/2)); its settings are in `mgr.toml`. Back moved from the touch pad to holding OPTIONS (`libScePad` does not report Share). The PS3's button pictures and movies, the `[pace]` lines, LTO as a choice. Not tried on a console yet |
 
 ### The clock (v00.09)
 
@@ -202,18 +238,17 @@ the threads waiting on one another, which the optimised codegen and the unfused 
 
 ## Next
 
-The fps limit is the CPU, so measure on the console first (`Detailed` frame counter and the CPU profile, same fight,
-same resolution), change one thing, measure again. In this order:
+The goal is a locked 60: at 720p first, then at 1080p if it holds there. One fixed resolution, no adaptive one. The
+limit is the CPU so far, so measure on the console first (the `[pace]` lines and the CPU profile, same fight, same
+resolution), change one thing, measure again. In this order:
 
-1. **Renut's render thread:** 81 % busy in v00.07 (17 ms a frame), so it caps a frame at about 58 fps. Its stream checks
+1. **LTO** (`MGR_LTO=1`, see "Code generation"): built, needs its measurement against the normal package.
+2. **Renut's render thread:** 81 % busy in v00.07 (17 ms a frame), so it caps a frame at about 58 fps. Its stream checks
    hash about 545 MB/s of guest vertex data (11.7 MB a frame), on that thread (`banjo_renut_exact_streams`). Either
    other cores hash ahead of it, or the generated code marks the pages it writes and unchanged data is not hashed at
    all: the renderer has that (`banjo_renut_store_cards`), but the pass that marks them (`tools/store_cards.py` in
    banjo-nx) is not in this tree and `g_banjo_store_cards` is fixed to `false`.
-2. **LTO** with `ld.lld-21` (see "Code generation"). The Switch build has it on (`MGR_SWITCH_LTO`), the PS4's doesn't.
-3. **A steady 30 fps choice** in the quick menu, for those who prefer it to 47-60. The pacing for 30 is there: the
-   real-time cutscenes use it.
-4. **PS4 Pro:** nothing uses its extra speed yet. Needs someone with a Pro to try it.
+3. **PS4 Pro:** nothing uses its extra speed yet. Needs someone with a Pro to try it.
 
 Looked at and left out: lower shadow and effect quality or presets (they save GPU time, and the GPU isn't the limit),
 and compiling shaders at build time, caching pipelines and preparing them at start (already there).

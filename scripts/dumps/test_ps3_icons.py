@@ -107,6 +107,17 @@ def check_cpk_patch(t):
     assert "checksum" in stops(cpk_patch.make_patch, path, {"d.bin": b"x"})
 
 
+def check_inside():
+    assert ps3_icons.inside("/a/b/c", "/a/b") and ps3_icons.inside("/a/b", "/a/b")
+    assert not ps3_icons.inside("/a/bc", "/a/b") and not ps3_icons.inside("/a", "/a/b")
+    # Windows: folders on two drives have nothing in common, and Python says so with an error.
+    real, ps3_icons.os.path.commonpath = os.path.commonpath, lambda paths: (_ for _ in ()).throw(ValueError("drives"))
+    try:
+        assert not ps3_icons.inside("D:/out", "C:/game")
+    finally:
+        ps3_icons.os.path.commonpath = real
+
+
 def check_dat():
     for step in (16, 4096):  # menus' .dat files start at multiples of 16, .dtt files at multiples of 4096
         files = [("a.uid", noise(700)), ("b.uid", noise(1300)), ("c.uvd", b""), ("d.mcd", noise(5000))]
@@ -232,6 +243,7 @@ def check_unusual_dumps():
 def main():
     with tempfile.TemporaryDirectory() as t:
         check_cpk_patch(t)
+    check_inside()
     check_dat()
     check_wtb()
     with tempfile.TemporaryDirectory() as t:

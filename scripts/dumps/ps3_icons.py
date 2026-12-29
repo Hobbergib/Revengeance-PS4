@@ -162,7 +162,10 @@ def check(path, patch, new):
 
 def inside(path, folder):
     path, folder = os.path.realpath(path), os.path.realpath(folder)
-    return os.path.commonpath([path, folder]) == folder
+    try:
+        return os.path.commonpath([path, folder]) == folder
+    except ValueError:  # on two drives of a Windows PC
+        return False
 
 
 def main(argv=None):

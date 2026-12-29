@@ -60,13 +60,13 @@ class Console:
         self.files[command[len("STOR "):]] = f.read()
 
 
-def upload(source):
+def upload(source, *more):
     """The repository's own uploader against the stand-in; returns the names it sent."""
     spec = importlib.util.spec_from_file_location("upload_data", os.path.join(HERE, "..", "upload-data.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     before, real, argv = dict(Console.files), ftplib.FTP, sys.argv
-    ftplib.FTP, sys.argv = Console, ["upload-data.py", source, "--host", "ps4"]
+    ftplib.FTP, sys.argv = Console, ["upload-data.py", source, "--host", "ps4", *more]
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             module.main()
@@ -95,28 +95,37 @@ def main():
 
         said = run(*dumps, "--out", out)
         ready = [n for n in made(out) if n != ps3_movies.MARK]
-        assert ready == ["default.xex", "media/movie/ev0000.usm", "media/movie/ev0020.usm", "media/movie_ui/title.usm"]
+        assert ready == ["media/movie/ev0000.usm", "media/movie/ev0020.usm", "media/movie_ui/title.usm"]
         assert content(out, "media/movie/ev0000.usm") == content(ps3, "PS3_GAME/USRDIR/movie/EV0000.usm")
         assert content(out, "media/movie/ev0020.usm") == packed  # it was inside an archive
-        assert content(out, "default.xex") == b"XEX2"
         assert "3 movies" in said and "ev0010" in said and "301 frames" in said and "ev0099" in said, said
         assert "logo" in said and "1024x360" in said and "1024x320" in said, said  # it would look stretched
         assert {p: h for p, h in digest(t).items() if not p.startswith(out)} == before
 
-        # The uploader sends those movies and nothing else, and brings the Xbox 360's back from the game folder.
+        # The uploader sends those movies to a folder of their own, and the Xbox 360's stay where they are.
         Console.files = {}
         assert len(upload(xbox)) == 8
-        assert upload(out) == ["ev0000.usm", "ev0020.usm", "title.usm"]
-        assert upload(xbox) == ["ev0000.usm", "ev0020.usm", "title.usm"]
-        assert Console.files["/data/MGR/game_root/media/movie/ev0000.usm"] == usm(**small)
+        game = dict(Console.files)
+        overlay = ("--dest", "/data/MGR/overlay")
+        assert upload(out, *overlay) == ["ev0000.usm", "ev0020.usm", "title.usm"]
+        assert upload(out, *overlay) == []  # already there
+        assert Console.files["/data/MGR/overlay/media/movie/ev0020.usm"] == packed
+        assert {p: c for p, c in Console.files.items() if "overlay" not in p} == game
+        # Without --dest they would replace the game's: that needs the whole game's folder.
+        try:
+            upload(out)
+        except SystemExit as e:
+            assert "--dest" in str(e.args[0]), e
+        else:
+            raise AssertionError("sent to the game's folder")
 
         # Again with one movie: the others are gone from the folder.
         run(*dumps, "--out", out, "--only", "EV0000")
-        assert [n for n in made(out) if n != ps3_movies.MARK] == ["default.xex", "media/movie/ev0000.usm"]
+        assert [n for n in made(out) if n != ps3_movies.MARK] == ["media/movie/ev0000.usm"]
         assert "title" in refused(*dumps, "--out", out, "--only", "ev9999")  # says which there are
         assert "ev0010" in refused(*dumps, "--out", out, "--only", "ev0010")
         assert "shape" in refused(*dumps, "--out", out, "--only", "logo")
-        assert made(out) == sorted(["default.xex", "media/movie/ev0000.usm", ps3_movies.MARK])  # still there
+        assert made(out) == sorted(["media/movie/ev0000.usm", ps3_movies.MARK])  # still there
 
         # Never into a dump, nor into a folder that holds something else.
         mine = os.path.join(t, "mine")

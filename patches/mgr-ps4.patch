@@ -1,5 +1,5 @@
 diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
-index f7c3be9..30c1d31 100644
+index f7c3be9..ee8d806 100644
 --- a/app/CMakeLists.txt
 +++ b/app/CMakeLists.txt
 @@ -20,7 +20,15 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/rexglue.cmake")
@@ -45,7 +45,7 @@ index f7c3be9..30c1d31 100644
      endif()
      target_include_directories(sa2 PRIVATE src src/me src/me/native "${REXSDK_DIR}/src/core")
      include(cmake/mgr_renut_gpu.cmake)
-@@ -221,6 +239,26 @@ if(REXGLUE_PLATFORM_SWITCH)
+@@ -221,6 +239,40 @@ if(REXGLUE_PLATFORM_SWITCH)
          ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon_mgr.jpg")
  endif()
  
@@ -53,7 +53,7 @@ index f7c3be9..30c1d31 100644
 +    # PS4 (ps4-kit, x86-64 Jaguar): one eboot with the game code, the runtime, Renut on plume's Vulkan back end and
 +    # the statically linked RADV. The project includes ps4-kit.cmake (scripts/build-mgr.sh passes
 +    # CMAKE_PROJECT_sa2_INCLUDE).
-+    target_sources(sa2 PRIVATE mgr_src/mgr_ps4.cpp mgr_src/mgr_ps4_menu.cpp)
++    target_sources(sa2 PRIVATE mgr_src/mgr_ps4.cpp mgr_src/mgr_ps4_dev.cpp)
 +    target_compile_options(sa2_recomp PRIVATE -ffp-contract=off -fno-strict-aliasing)
 +    # One startup-only function registers every guest function; optimizing that single basic block costs gigabytes
 +    # and buys nothing (the Switch's reason, kept).
@@ -67,13 +67,27 @@ index f7c3be9..30c1d31 100644
 +    # The kit's DNS wrap (ps4_net.cpp) without its SMB/NFS shares (PS4_KIT_NETFS off): the libc member has to be
 +    # pulled in by name, or __real_getaddrinfo stays an import create-fself refuses (ConkerLR's fix).
 +    target_link_options(sa2 PRIVATE --undefined=getaddrinfo)
++    # The game's code, the port's and the renderer's optimized as one program, as on the Switch. OpenOrbis's own linker
++    # (LLVM 12) can't read clang 21's bitcode, so LLVM 21's links this build.
++    option(MGR_PS4_LTO "Thin LTO for MGR game code and native renderer" OFF)
++    set(MGR_PS4_LTO_JOBS "2" CACHE STRING "Parallel PS4 LTO link jobs")
++    if(MGR_PS4_LTO)
++        find_program(MGR_PS4_LTO_LINKER ld.lld-21 REQUIRED)
++        foreach(_mgr_lto_target sa2_recomp sa2 mgr_renut_gpu)
++            target_compile_options(${_mgr_lto_target} PRIVATE -flto=thin)
++        endforeach()
++        target_link_options(sa2 PRIVATE --lto-O3 --thinlto-jobs=${MGR_PS4_LTO_JOBS}
++            "--thinlto-cache-dir=${CMAKE_BINARY_DIR}/lto-cache")
++        string(REPLACE "<CMAKE_LINKER>" "${MGR_PS4_LTO_LINKER}" CMAKE_CXX_LINK_EXECUTABLE
++            "${CMAKE_CXX_LINK_EXECUTABLE}")
++    endif()
 +endif()
 +
  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
      target_compile_options(sa2 PRIVATE -ffp-contract=off -fno-strict-aliasing)
  endif()
 diff --git a/app/mgr_src/mgr_main.cpp b/app/mgr_src/mgr_main.cpp
-index c742579..9ce30fe 100644
+index c742579..567601c 100644
 --- a/app/mgr_src/mgr_main.cpp
 +++ b/app/mgr_src/mgr_main.cpp
 @@ -37,6 +37,10 @@ REXCVAR_DEFINE_BOOL(mgr_shared_input, true, "MGR input",
@@ -81,27 +95,60 @@ index c742579..9ce30fe 100644
      .lifecycle(rex::cvar::Lifecycle::kInitOnly);
  
 +#if REX_PLATFORM_PS4
-+#include "mgr_ps4_menu.h"
++#include "mgr_ps4_dev.h"
 +#endif
 +
  #if defined(MGR_RENUT_RENDERER)
  #include "renut_engine/gpu/banjo_renut_select.h"
  #include "renut_engine/gpu/overlay/app_integration.h"
-@@ -192,7 +196,13 @@ class MgrApp : public rex::ReXApp {
+@@ -179,6 +183,30 @@ class MgrApp : public rex::ReXApp {
+     return std::unique_ptr<MgrApp>(new MgrApp(ctx, "mgr", PPCImageConfig));
+   }
+ 
++#if REX_PLATFORM_PS4
++  // mgr-ps4: the port has no menu, so its settings are a file to edit, written on the first start. Every line is a
++  // comment: what isn't set here follows the version installed (BuiltInConfig).
++  std::string_view DefaultConfigFile() const override {
++    return R"(# Metal Gear Rising: Revengeance on the PS4: settings.
++# Take the # away in front of a setting to use it. They are read when the game starts.
++
++# The picture's height the game is drawn at, always the same one: 720 (the default) or 1080 (the TV's own; needs more
++# of the PS4 and may not hold 60 frames a second). Change both lines.
++#sa2_render_height_handheld = 1080
++#sa2_render_height_docked = 1080
++
++# Below 1080 the picture is scaled to the TV with AMD FSR 1. Its sharpness: 0.0 = the most, 2.0 = the least.
++#renut_fsr_sharpness = 0.2
++# Plain scaling instead of FSR 1:
++#renut_fsr = false
++
++# For developers: a frame counter (1 = frames a second, 2 = with the times), and a CPU profile of the next 8 seconds
++# in the profiles folder whenever the touch pad is held.
++#mgr_frame_counter = 2
++#mgr_profile_button = true
++)";
++  }
++#endif
+   std::string_view BuiltInConfig() const override {
+ #if defined(MGR_RENUT_RENDERER)
+     return "sa2_renderer = \"renut\"\n"
+@@ -192,7 +220,15 @@ class MgrApp : public rex::ReXApp {
  #endif
             "input_xbox_layout = true\nmgr_shared_input = true\n"
             "sa2_renut_msaa = 0\nswitch_profile_report = false\nswitch_profile_stacks = false\n"
 +#if REX_PLATFORM_PS4
-+           // mgr-ps4 (2026-11-04, the user's request: "upscale it"): the game's own 1280x720 (the PS4's GPU took 2-3 ms
-+           // a frame at the Switch's 360p), upscaled to the TV's 1080p by FSR 1 (renut_fsr); the quick menu changes it.
-+           "sa2_render_height_handheld = 720\nsa2_render_height_docked = 720\n";
++           // mgr-ps4: the game's own 1280x720, scaled to the TV's 1080p by FSR 1 (renut_fsr). 1080 here draws it at the
++           // TV's size: not the default until it has held 60 fps in heavy fights on a console.
++           "sa2_render_height_handheld = 720\nsa2_render_height_docked = 720\n"
++           // The user's PS3 movies, if they are there, and the PS3's icons, if the package was built with them.
++           "vfs_overlay = \"/data/MGR/overlay\"\nvfs_patches = \"/app0/patches\"\n";
 +#else
             "sa2_render_height_handheld = 360\nsa2_render_height_docked = 360\n";
 +#endif
  #elif REX_PLATFORM_SWITCH
      // Performance baseline; explicit mgr.toml values still override these.
      return "sa2_renderer_native = true\ninput_xbox_layout = true\n"
-@@ -212,7 +222,7 @@ class MgrApp : public rex::ReXApp {
+@@ -212,7 +248,7 @@ class MgrApp : public rex::ReXApp {
      REXLOG_INFO("[mgr-deko] MGR reNut D3D renderer; upstream SA2 adf3a4eee524; built {} {}",
                  __DATE__, __TIME__);
  #endif
@@ -110,28 +157,27 @@ index c742579..9ce30fe 100644
      if (!rex::cvar::HasNonDefaultValue("gpu_plugin")) {
        rex::cvar::SetFlagByName("gpu_plugin", "xenos");
      }
-@@ -359,6 +369,14 @@ class MgrApp : public rex::ReXApp {
+@@ -359,6 +395,13 @@ class MgrApp : public rex::ReXApp {
    }
  #endif
  
 +#if REX_PLATFORM_PS4
-+  // mgr-ps4 (2026-11-04): the frame counter and the quick menu (mgr_ps4_menu.cpp), for the whole session; the
-+  // menu saves to the configuration file ReXApp loads (mgr.toml next to the executable: /data/MGR).
++  // mgr-ps4: the developers' frame counter and CPU profile (mgr_ps4_dev.cpp). Null, and nothing drawn, for players.
 +  void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
-+    quick_menu_ = mgr::ps4::CreateQuickMenu(drawer, rex::filesystem::GetExecutableFolder() / "mgr.toml");
++    dev_overlay_ = mgr::ps4::CreateDevOverlay(drawer);
 +  }
 +#endif
 +
    void OnPostLaunchModule(rex::system::XThread* thread) override {
      if (thread && banjo::renut_gpu::Active()) {
        // MGR indexes its five-way job scheduler by the guest PCR's logical CPU.
-@@ -497,6 +515,10 @@ class MgrApp : public rex::ReXApp {
+@@ -497,6 +540,10 @@ class MgrApp : public rex::ReXApp {
    std::atomic<bool> prewarm_stop_{false};
    bool closing_ = false;
  #endif
 +#if REX_PLATFORM_PS4
 + private:
-+  std::unique_ptr<rex::ui::ImGuiDialog> quick_menu_;
++  std::unique_ptr<rex::ui::ImGuiDialog> dev_overlay_;
 +#endif
  };
  
@@ -156,24 +202,17 @@ index 0000000..11f6823
 +extern "C" void ps4_kit_configure_heap(ps4_kit_heap_options* options) {
 +  options->log_tag = "mgr";
 +}
-diff --git a/app/mgr_src/mgr_ps4_menu.cpp b/app/mgr_src/mgr_ps4_menu.cpp
+diff --git a/app/mgr_src/mgr_ps4_dev.cpp b/app/mgr_src/mgr_ps4_dev.cpp
 new file mode 100644
-index 0000000..db8428a
+index 0000000..10c3236
 --- /dev/null
-+++ b/app/mgr_src/mgr_ps4_menu.cpp
-@@ -0,0 +1,267 @@
-+// Metal Gear Rising on the PS4 (2026-11-04, the user's request: "add quick menu l3 + r3, add frame counter"): the frame
-+// counter in the top-left corner and the quick menu, in one ImGui dialog that lives for the whole session. Holding the
-+// touch pad's click opens it (it was L3+R3, the game's Ripper Mode). The SDK's ImGui draws it (Renut's overlay, over
-+// every presented frame and on its own while the game loads), the DualShock 4 drives it (rex/ui/ps4_imgui_input.h), and
-+// the game gets a neutral pad while the menu has the focus (ReXApp's active callback). Its settings are the cvars below
-+// and Renut's, saved to mgr.toml when it closes.
++++ b/app/mgr_src/mgr_ps4_dev.cpp
+@@ -0,0 +1,103 @@
++// Metal Gear Rising on the PS4: the developers' frame counter (top-left corner) and CPU profile. The port has no menu:
++// its settings are in mgr.toml, and with these two off, as they are by default, nothing here exists. Neither takes the
++// pad from the game. The SDK's ImGui draws the counter in Renut's overlay, over every presented frame.
 +
-+#include "mgr_ps4_menu.h"
-+
-+#include <cmath>
-+#include <string>
-+#include <utility>
++#include "mgr_ps4_dev.h"
 +
 +#include <imgui.h>
 +
@@ -181,100 +220,47 @@ index 0000000..db8428a
 +
 +#include <rex/cvar.h>
 +#include <rex/logging.h>
-+#include <rex/ui/imgui_dialog.h>
 +
 +#include "renut_engine/perf/frame_stats.h"
 +
-+REXCVAR_DEFINE_INT32(mgr_frame_counter, 1, "MGR",
-+                     "PS4: the frame counter in the top-left corner: 0 = off, 1 = frames a second, 2 = with the frame "
-+                     "time and the game thread, render thread and GPU times a frame")
-+    .range(0, 2);
++REXCVAR_DEFINE_INT32(mgr_frame_counter, 0, "MGR",
++                     "PS4, for developers: the frame counter in the top-left corner: 0 = off, 1 = frames a second, 2 = "
++                     "with the frame time and the game thread, render thread and GPU times a frame")
++    .range(0, 2)
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++REXCVAR_DEFINE_BOOL(mgr_profile_button, false, "MGR",
++                    "PS4, for developers: holding the touch pad records a CPU profile of the next 8 seconds, to "
++                    "profiles/ in the data folder")
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 +
 +namespace mgr::ps4 {
 +
 +namespace {
 +
-+// The render heights offered (sa2_render_height_*; the width follows at 16:9). 1080p needs about twice the GPU time
-+// of 720p.
-+struct Resolution {
-+  const char* label;
-+  int32_t height;
-+};
-+constexpr Resolution kResolutions[] = {{"360p", 360}, {"480p", 480}, {"720p", 720}, {"1080p", 1080}};
-+
-+// renut_fsr_sharpness, in stops (0 = the most).
-+struct Sharpness {
-+  const char* label;
-+  double stops;
-+};
-+constexpr Sharpness kSharpness[] = {{"Soft", 1.0}, {"Medium", 0.5}, {"Sharp", 0.2}};
-+
-+constexpr const char* kCounterModes[] = {"Off", "FPS", "Detailed"};
-+
 +// The burst profiler (ps4-kit's ps4_profile.cpp): every thread of the app sampled for this long, written to
-+// <data dir>/profiles/profile_<n>.txt. Started from the menu only.
++// <data dir>/profiles/profile_<n>.txt.
 +constexpr double kProfileSeconds = 8.0;
 +
-+// How long the touch pad is held down to open or close the menu: a click by accident does nothing.
-+constexpr float kMenuHoldSeconds = 0.4f;
++// How long the touch pad is held down to start it: a click by accident does nothing.
++constexpr float kHoldSeconds = 0.4f;
 +
-+// The pad buttons that, held when the menu closes, would reach the game as a press: it keeps the focus until they are
-+// released.
-+constexpr ImGuiKey kHeldKeys[] = {
-+    ImGuiKey_GamepadFaceDown,  ImGuiKey_GamepadFaceRight, ImGuiKey_GamepadFaceUp,   ImGuiKey_GamepadFaceLeft,
-+    ImGuiKey_GamepadDpadUp,    ImGuiKey_GamepadDpadDown,  ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight,
-+    ImGuiKey_GamepadL1,        ImGuiKey_GamepadR1,        ImGuiKey_GamepadL3,       ImGuiKey_GamepadR3,
-+    ImGuiKey_GamepadStart,     ImGuiKey_GamepadBack,
-+};
-+
-+bool AnyButtonDown() {
-+  for (const ImGuiKey key : kHeldKeys) {
-+    if (ImGui::IsKeyDown(key)) return true;
-+  }
-+  return false;
-+}
-+
-+void SetCvar(const char* name, const std::string& value) {
-+  if (!rex::cvar::SetFlagByName(name, value)) REXLOG_WARN("[menu] could not set {} = {}", name, value);
-+}
-+
-+class QuickMenu final : public rex::ui::ImGuiDialog {
++class DevOverlay final : public rex::ui::ImGuiDialog {
 + public:
-+  QuickMenu(rex::ui::ImGuiDrawer* drawer, std::filesystem::path config)
-+      : ImGuiDialog(drawer), config_(std::move(config)) {}
++  explicit DevOverlay(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
 +
 + protected:
 +  void OnDraw(ImGuiIO& io) override {
-+    if (TouchPadHeld(io)) {
-+      if (state_ == State::kOpen) {
-+        Close();
-+      } else {
-+        state_ = State::kOpen;
-+        focus_ = true;
-+        REXLOG_INFO("[menu] opened (touch pad held)");
-+      }
-+    }
-+    if (state_ == State::kReleasing && !AnyButtonDown()) state_ = State::kClosed;
-+    if (start_profile_ && state_ == State::kClosed) {
-+      start_profile_ = false;
++    if (REXCVAR_GET(mgr_profile_button) && TouchPadHeld(io)) {
 +      ps4_profile_set_enabled(1);
-+      const bool started = ps4_profile_start(kProfileSeconds, "quick menu");
-+      REXLOG_INFO("[menu] CPU profile of {:.0f} s {}", kProfileSeconds, started ? "started" : "not started");
++      const bool started = ps4_profile_start(kProfileSeconds, "touch pad");
++      REXLOG_INFO("[dev] CPU profile of {:.0f} s {}", kProfileSeconds, started ? "started" : "not started");
 +    }
 +    DrawCounter();
-+    if (state_ == State::kOpen) DrawMenu(io);
-+    if (state_ == State::kReleasing) HoldFocus();
 +  }
 +
 + private:
-+  enum class State {
-+    kClosed,
-+    kOpen,
-+    kReleasing,  // closed, keeping the pad until the buttons that closed it are released
-+  };
-+
-+  // Once for every hold: when the touch pad has been down for kMenuHoldSeconds, counted from the first frame that saw
-+  // it down.
++  // Once for every hold: when the touch pad has been down for kHoldSeconds, counted from the first frame that saw it
++  // down.
 +  bool TouchPadHeld(const ImGuiIO& io) {
 +    if (!ImGui::IsKeyDown(ImGuiKey_GamepadBack)) {
 +      touch_pad_down_ = -1.0f;
@@ -282,15 +268,7 @@ index 0000000..db8428a
 +    }
 +    const float before = touch_pad_down_;
 +    touch_pad_down_ = before < 0.0f ? 0.0f : before + io.DeltaTime;
-+    return before < kMenuHoldSeconds && touch_pad_down_ >= kMenuHoldSeconds;
-+  }
-+
-+  void Close() {
-+    state_ = AnyButtonDown() ? State::kReleasing : State::kClosed;
-+    rex::cvar::SaveConfig(config_);
-+    REXLOG_INFO("[menu] closed: render height {}, FSR {} (sharpness {:.2f}), frame counter {}",
-+                rex::cvar::Query<int32_t>("sa2_render_height_handheld"), rex::cvar::Query<bool>("renut_fsr"),
-+                rex::cvar::Query<double>("renut_fsr_sharpness"), REXCVAR_GET(mgr_frame_counter));
++    return before < kHoldSeconds && touch_pad_down_ >= kHoldSeconds;
 +  }
 +
 +  void DrawCounter() {
@@ -322,131 +300,36 @@ index 0000000..db8428a
 +    ImGui::End();
 +  }
 +
-+  void DrawMenu(ImGuiIO& io) {
-+    if (focus_) {
-+      ImGui::SetNextWindowFocus();
-+      focus_ = false;
-+    }
-+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
-+                            ImVec2(0.5f, 0.5f));
-+    ImGui::SetNextWindowBgAlpha(0.92f);
-+    if (!ImGui::Begin("Metal Gear Rising: Revengeance##mgr-quick-menu", nullptr,
-+                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-+                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
-+      ImGui::End();
-+      return;
-+    }
-+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
-+
-+    ImGui::SeparatorText("Graphics");
-+    Row("Resolution");
-+    const int32_t height = rex::cvar::Query<int32_t>("sa2_render_height_handheld");
-+    for (const Resolution& r : kResolutions) {
-+      ImGui::SameLine();
-+      if (ImGui::RadioButton(r.label, height == r.height)) {
-+        SetCvar("sa2_render_height_handheld", std::to_string(r.height));
-+        SetCvar("sa2_render_height_docked", std::to_string(r.height));
-+      }
-+    }
-+    Row("Upscaling");
-+    const bool fsr = rex::cvar::Query<bool>("renut_fsr");
-+    ImGui::SameLine();
-+    if (ImGui::RadioButton("FSR 1", fsr)) SetCvar("renut_fsr", "true");
-+    ImGui::SameLine();
-+    if (ImGui::RadioButton("Bilinear", !fsr)) SetCvar("renut_fsr", "false");
-+    if (fsr) {
-+      Row("Sharpness");
-+      const double stops = rex::cvar::Query<double>("renut_fsr_sharpness");
-+      for (const Sharpness& s : kSharpness) {
-+        ImGui::SameLine();
-+        if (ImGui::RadioButton(s.label, std::abs(stops - s.stops) < 0.01))
-+          SetCvar("renut_fsr_sharpness", std::to_string(s.stops));
-+      }
-+    }
-+    // No vsync switch: renut_vsync rebuilds the swapchain, which the kit's VideoOut layer has not been tried with.
-+
-+    ImGui::SeparatorText("Frame counter");
-+    Row("Show");
-+    const int32_t mode = REXCVAR_GET(mgr_frame_counter);
-+    for (int32_t i = 0; i < 3; ++i) {
-+      ImGui::SameLine();
-+      if (ImGui::RadioButton(kCounterModes[i], mode == i)) SetCvar("mgr_frame_counter", std::to_string(i));
-+    }
-+
-+    ImGui::SeparatorText("Diagnostics");
-+    bool waits = rex::cvar::Query<bool>("kernel_wait_report");
-+    if (ImGui::Checkbox("Log the game's long waits (every 30 s)", &waits))
-+      SetCvar("kernel_wait_report", waits ? "true" : "false");
-+    if (ImGui::Button("Record a CPU profile")) {
-+      start_profile_ = true;
-+      Close();
-+    }
-+    ImGui::SameLine();
-+    ImGui::TextDisabled("%.0f s of play after the menu closes, to %s/profiles", kProfileSeconds, ps4_diag_data_dir());
-+
-+    ImGui::Separator();
-+    if (ImGui::Button("Close")) Close();
-+    ImGui::SameLine();
-+    ImGui::TextDisabled("Holding the touch pad or Circle closes the menu and saves the settings");
-+    // Circle closes it when no widget is being edited (ImGui's own "back" otherwise).
-+    if (state_ == State::kOpen && ImGui::IsWindowFocused() && !ImGui::IsAnyItemActive() &&
-+        ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
-+      Close();
-+
-+    ImGui::PopFont();
-+    ImGui::End();
-+  }
-+
-+  // A label column, so the choices line up.
-+  static void Row(const char* label) {
-+    ImGui::TextUnformatted(label);
-+    ImGui::SameLine(ImGui::GetFontSize() * 7.0f);
-+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
-+  }
-+
-+  // While the buttons that closed the menu are held: an empty window keeps the navigation focus (so the game's pad
-+  // stays neutral) until they are released.
-+  void HoldFocus() {
-+    ImGui::SetNextWindowPos(ImVec2(-100.0f, -100.0f), ImGuiCond_Always);
-+    ImGui::SetNextWindowSize(ImVec2(1.0f, 1.0f), ImGuiCond_Always);
-+    ImGui::SetNextWindowFocus();
-+    ImGui::Begin("##mgr-menu-release", nullptr,
-+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings);
-+    ImGui::End();
-+  }
-+
-+  std::filesystem::path config_;
-+  State state_ = State::kClosed;
 +  float touch_pad_down_ = -1.0f;  // seconds; -1 while it is up
-+  bool focus_ = false;
-+  bool start_profile_ = false;
 +};
 +
 +}  // namespace
 +
-+std::unique_ptr<rex::ui::ImGuiDialog> CreateQuickMenu(rex::ui::ImGuiDrawer* drawer, std::filesystem::path config) {
-+  return std::make_unique<QuickMenu>(drawer, std::move(config));
++std::unique_ptr<rex::ui::ImGuiDialog> CreateDevOverlay(rex::ui::ImGuiDrawer* drawer) {
++  if (REXCVAR_GET(mgr_frame_counter) <= 0 && !REXCVAR_GET(mgr_profile_button)) return nullptr;
++  return std::make_unique<DevOverlay>(drawer);
 +}
 +
 +}  // namespace mgr::ps4
-diff --git a/app/mgr_src/mgr_ps4_menu.h b/app/mgr_src/mgr_ps4_menu.h
+diff --git a/app/mgr_src/mgr_ps4_dev.h b/app/mgr_src/mgr_ps4_dev.h
 new file mode 100644
-index 0000000..cd69301
+index 0000000..5507972
 --- /dev/null
-+++ b/app/mgr_src/mgr_ps4_menu.h
-@@ -0,0 +1,14 @@
-+// Metal Gear Rising on the PS4: the frame counter and the quick menu (mgr_ps4_menu.cpp).
++++ b/app/mgr_src/mgr_ps4_dev.h
+@@ -0,0 +1,15 @@
++// Metal Gear Rising on the PS4: what the port's developers need on the console (mgr_ps4_dev.cpp). A player sees none of
++// it.
 +#pragma once
 +
-+#include <filesystem>
 +#include <memory>
 +
 +#include <rex/ui/imgui_dialog.h>
 +
 +namespace mgr::ps4 {
 +
-+// The dialog for the whole session; the menu saves its settings to 'config' (mgr.toml) when it closes.
-+std::unique_ptr<rex::ui::ImGuiDialog> CreateQuickMenu(rex::ui::ImGuiDrawer* drawer, std::filesystem::path config);
++// The frame counter and the CPU profile's button, for the whole session. Null unless mgr_frame_counter or
++// mgr_profile_button is on in mgr.toml: then nothing of the port is drawn and the touch pad does nothing.
++std::unique_ptr<rex::ui::ImGuiDialog> CreateDevOverlay(rex::ui::ImGuiDrawer* drawer);
 +
 +}  // namespace mgr::ps4
 diff --git a/app/src/cpu/sa2_gpu_wait.cpp b/app/src/cpu/sa2_gpu_wait.cpp
@@ -4959,14 +4842,174 @@ index 0000000..f9e0b39
 +        color.rgb = pow(saturate(color.rgb), g_Push.param0);
 +    return float4(color.rgb, 1.0);
 +}
-diff --git a/app/tests/run_mgr_ps4_quick_menu_test.sh b/app/tests/run_mgr_ps4_quick_menu_test.sh
-new file mode 100755
-index 0000000..7a9de0a
+diff --git a/app/src/renut_engine/perf/frame_pace.h b/app/src/renut_engine/perf/frame_pace.h
+new file mode 100644
+index 0000000..a5f1c02
 --- /dev/null
-+++ b/app/tests/run_mgr_ps4_quick_menu_test.sh
++++ b/app/src/renut_engine/perf/frame_pace.h
+@@ -0,0 +1,44 @@
++#pragma once
++// How evenly the frames come, for the log's [pace] line (frame_stats.cpp): an average of 60 a second can hide stutter.
++
++#include <algorithm>
++
++namespace renut::frame_stats {
++
++class FramePace {
++ public:
++  // A frame has 16.68 ms at the display's 59.94 Hz. Measured on the game's thread, not at the display: 0.8 ms of play.
++  static constexpr double kRefreshMs = 1001.0 / 60.0;
++  static constexpr double kPlayMs = 0.8;
++
++  struct Report {
++    int frames = 0;
++    int late = 0;        // frames that took more than one refresh
++    int missed_two = 0;  // of those, more than two: also a stutter in the game's 30 fps cutscenes
++    double average_ms = 0.0;
++    double worst_ms = 0.0;
++  };
++
++  void Add(double ms) {
++    ++now_.frames;
++    now_.late += ms > kRefreshMs + kPlayMs;
++    now_.missed_two += ms > 2 * kRefreshMs + kPlayMs;
++    now_.worst_ms = std::max(now_.worst_ms, ms);
++    sum_ += ms;
++  }
++
++  // The frames since the last call.
++  Report Take() {
++    Report report = now_;
++    if (report.frames) report.average_ms = sum_ / report.frames;
++    now_ = {};
++    sum_ = 0.0;
++    return report;
++  }
++
++ private:
++  Report now_;
++  double sum_ = 0.0;
++};
++
++}  // namespace renut::frame_stats
+diff --git a/app/src/renut_engine/perf/frame_stats.cpp b/app/src/renut_engine/perf/frame_stats.cpp
+index 7354f60..5630ed5 100644
+--- a/app/src/renut_engine/perf/frame_stats.cpp
++++ b/app/src/renut_engine/perf/frame_stats.cpp
+@@ -3,10 +3,13 @@
+ // appMainDraw), which banjo-nx's FPS code hooks already, so this keeps the numbers without those hooks: a game frame is
+ // one D3DDevice_Swap, its length the time between two.
+ #include "renut_engine/perf/frame_stats.h"
++#include "renut_engine/perf/frame_pace.h"
+ 
+ #include <algorithm>
+ #include <chrono>
+ #include <mutex>
++#include <rex/cvar.h>
++#include <rex/logging.h>
+ #include <rex/platform.h>
+ 
+ // Counter 0 of the console profiler: presented frames, which the Status Monitor overlay's FPS (SaltyNX) and the
+@@ -18,6 +21,8 @@ extern "C" void RexSwitchPerfCount(unsigned id);
+ #include "profiler/profiler.h"                      // the on-screen profiler's GPU, present and render thread rows
+ #include "renut_engine/gpu/banjo_renut_tuning.h"  // the [renut] report and its in-run A/B
+ 
++REXCVAR_DECLARE(int32_t, sa2_render_height_handheld);
++
+ namespace renut::frame_stats {
+ 
+ namespace {
+@@ -33,6 +38,9 @@ struct State {
+   double window_worst = 0.0;
+   double gpu_sum = 0.0, render_sum = 0.0, wait_sum = 0.0;
+   int gpu_n = 0, render_n = 0;
++  // mgr-ps4: the [pace] line. The seconds' averages, each weighed by its frames.
++  FramePace pace;
++  double pace_cpu = 0.0, pace_gpu = 0.0, pace_render = 0.0, pace_frames = 0.0, pace_seconds = 0.0;
+ };
+ 
+ State& S() {
+@@ -40,6 +48,25 @@ State& S() {
+   return s;
+ }
+ 
++constexpr double kPaceSeconds = 10.0;
++
++// After each second's snapshot; one line every kPaceSeconds.
++void ReportPace(State& s, double seconds, int frames) {
++  s.pace_seconds += seconds;
++  s.pace_frames += frames;
++  s.pace_cpu += s.snap.cpu_ms * frames;
++  s.pace_gpu += s.snap.gpu_ms * frames;
++  s.pace_render += s.snap.render_thread_ms * frames;
++  if (s.pace_seconds < kPaceSeconds) return;
++  const FramePace::Report r = s.pace.Take();
++  REXLOG_INFO("[pace] {:.1f} s at {}p: {} frames ({:.2f} fps), {} late, {} of them by two refreshes or more, longest "
++              "{:.1f} ms; a frame: game {:.1f} ms, render thread {:.1f} ms, GPU {:.1f} ms",
++              s.pace_seconds, REXCVAR_GET(sa2_render_height_handheld), r.frames, r.frames / s.pace_seconds, r.late,
++              r.missed_two, r.worst_ms, s.pace_cpu / s.pace_frames, s.pace_render / s.pace_frames,
++              s.pace_gpu / s.pace_frames);
++  s.pace_cpu = s.pace_gpu = s.pace_render = s.pace_frames = s.pace_seconds = 0.0;
++}
++
+ }  // namespace
+ 
+ void OnGameFrame() {
+@@ -57,6 +84,7 @@ void OnGameFrame() {
+       snap.history[Snapshot::kHistory - 1] = float(ms);
+     }
+     s.window_worst = std::max(s.window_worst, ms);
++    s.pace.Add(ms);
+     ++s.window_frames;
+   } else {
+     s.window_start = now;
+@@ -77,6 +105,7 @@ void OnGameFrame() {
+       snap.render_thread_ms = s.render_sum / s.render_n;
+       snap.render_thread_known = true;
+     }
++    ReportPace(s, window, s.window_frames);
+     s.window_start = now;
+     s.window_frames = 0;
+     s.window_worst = 0.0;
+diff --git a/app/tests/run_mgr_file_changes_test.sh b/app/tests/run_mgr_file_changes_test.sh
+new file mode 100644
+index 0000000..a850573
+--- /dev/null
++++ b/app/tests/run_mgr_file_changes_test.sh
+@@ -0,0 +1,25 @@
++#!/usr/bin/env bash
++# Builds and runs test_mgr_file_changes.cpp on the PC. Needs sdk/thirdparty filled (MGR-PS4's scripts/build-mgr.sh does
++# it). CXX: a clang++ with C++23. KEEP=<file> keeps the program there; BUILD=<folder> keeps the SDK's objects between
++# runs (delete it after a change to a header).
++set -euo pipefail
++ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
++CXX="${CXX:-clang++}"
++OUT="${BUILD:-$(mktemp -d)}"
++[ -n "${BUILD:-}" ] && mkdir -p "$OUT" || trap 'rm -rf "$OUT"' EXIT
++T="$ROOT/sdk/thirdparty"
++FLAGS=(-std=c++23 -O0 -g1 -msse4.1 -w -ffunction-sections -DSPDLOG_FMT_EXTERNAL -DFMT_HEADER_ONLY -I"$ROOT/sdk/include"
++    -I"$ROOT/sdk/src/filesystem/devices" -I"$T/fmt/include" -I"$T/spdlog/include" -I"$T/tomlplusplus/include"
++    -I"$T/simde" -I"$T/cli11/include" -I"$T/utfcpp/source" -I"$T/date/include" -I"$T/xxhash")
++FS="$ROOT/sdk/src/filesystem"
++SOURCES=("$ROOT"/sdk/src/core/{cvar,logging,filesystem_posix,utf8,mutex,string_buffer,mapped_memory_posix,clock,clock_posix,threading,threading_posix,platform/env_posix}.cpp
++    "$FS"/{device,entry,file_patch}.cpp
++    "$FS"/devices/{host_path_device,host_path_entry,host_path_file,host_path_index,startup_trace}.cpp
++    "$ROOT/app/tests/test_mgr_file_changes.cpp")
++for src in "${SOURCES[@]}"; do
++    obj="$OUT/$(basename "$src" .cpp).o"
++    [ "$obj" -nt "$src" ] || echo "$src"
++done | xargs -r -P "${JOBS:-4}" -I{} sh -c 'src="$1"; shift; exec "$@" -c "$src" -o "'"$OUT"'/$(basename "$src" .cpp).o"' _ {} "$CXX" "${FLAGS[@]}"
++"$CXX" -Wl,--gc-sections "$OUT"/*.o -o "$OUT/test" -lpthread
++[ -z "${KEEP:-}" ] || cp "$OUT/test" "$KEEP"
++"$OUT/test"
+diff --git a/app/tests/run_mgr_ps4_pad_test.sh b/app/tests/run_mgr_ps4_pad_test.sh
+new file mode 100755
+index 0000000..f0326f9
+--- /dev/null
++++ b/app/tests/run_mgr_ps4_pad_test.sh
 @@ -0,0 +1,26 @@
 +#!/usr/bin/env bash
-+# Builds and runs test_mgr_ps4_quick_menu.cpp on the PC: the PS4 port's real pad driver, menu input and quick menu with
++# Builds and runs test_mgr_ps4_pad.cpp on the PC: the PS4 port's real pad driver, menu input and developer overlay with
 +# a simulated DualShock 4. Needs sdk/thirdparty filled (MGR-PS4's scripts/build-mgr.sh does it), OpenOrbis's headers
 +# (OPENORBIS) and ps4-kit (PS4_KIT). CXX: a clang++ with lld and the PC's libstdc++.
 +set -euo pipefail
@@ -4986,26 +5029,445 @@ index 0000000..7a9de0a
 +    -I"$PS4_KIT/runtime" -idirafter "$OPENORBIS/include")
 +SOURCES=("$T"/imgui/imgui{,_draw,_tables,_widgets}.cpp "$ROOT"/sdk/src/core/{cvar,logging}.cpp
 +    "$ROOT/sdk/src/input/ps4/ps4_input_driver.cpp" "$ROOT/sdk/src/ui/window_ps4.cpp" "$ROOT/sdk/src/ui/imgui_dialog.cpp"
-+    "$ROOT/app/mgr_src/mgr_ps4_menu.cpp" "$ROOT/app/tests/test_mgr_ps4_quick_menu.cpp")
++    "$ROOT/app/mgr_src/mgr_ps4_dev.cpp" "$ROOT/app/tests/test_mgr_ps4_pad.cpp")
 +printf '%s\n' "${SOURCES[@]}" | xargs -P "${JOBS:-4}" -I{} sh -c 'src="$1"; shift; exec "$@" -c "$src" -o "'"$OUT"'/$(basename "$src" .cpp).o"' _ {} "$CXX" "${FLAGS[@]}"
 +# The rest of the SDK behind these files is never called here.
 +"$CXX" -fuse-ld=lld -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all "$OUT"/*.o -o "$OUT/test"
 +"$OUT/test"
-diff --git a/app/tests/test_mgr_ps4_quick_menu.cpp b/app/tests/test_mgr_ps4_quick_menu.cpp
+diff --git a/app/tests/test_mgr_file_changes.cpp b/app/tests/test_mgr_file_changes.cpp
 new file mode 100644
-index 0000000..d3d74d7
+index 0000000..19b0b37
 --- /dev/null
-+++ b/app/tests/test_mgr_ps4_quick_menu.cpp
-@@ -0,0 +1,302 @@
-+// The PS4 quick menu's shortcut against the game's own controls, on the PC: the real pad driver, the menus' pad reader
-+// and the real quick menu, fed by a simulated DualShock 4. L3+R3 is the game's Ripper Mode, so the menu may not take
-+// it: the touch pad, held for a moment, is the menu's alone. Back (the codec) is OPTIONS held, Start is OPTIONS tapped.
-+// Built and run by run_mgr_ps4_quick_menu_test.sh.
++++ b/app/tests/test_mgr_file_changes.cpp
+@@ -0,0 +1,367 @@
++// The game's files with changes that are not in the game's folder: the overlay (vfs_overlay: a folder whose files are
++// read in place of the game's) and the patches (vfs_patches: changed parts of a game file). On the PC, with the SDK's
++// real host path device and files made up here. Built and run by run_mgr_file_changes_test.sh; with two arguments,
++// <original> <patch>, it writes the patched file to standard output instead (test_ps3_icons.py).
 +
++#include <rex/cvar.h>
++#include <rex/filesystem.h>
++#include <rex/filesystem/devices/host_path_device.h>
++#include <rex/filesystem/devices/host_path_entry.h>
++#include <rex/filesystem/file.h>
++#include <rex/filesystem/file_patch.h>
++
++#include <algorithm>
 +#include <cstdio>
 +#include <cstring>
 +#include <filesystem>
++#include <fstream>
++#include <functional>
++#include <random>
 +#include <string>
++#include <vector>
++
++using namespace rex;
++using namespace rex::filesystem;
++namespace fs = std::filesystem;
++using Bytes = std::vector<uint8_t>;
++
++namespace {
++
++int g_failures = 0;
++const char* g_test = "";
++void Check(bool ok, int line, const char* what) {
++  if (ok) return;
++  ++g_failures;
++  std::printf("  FAIL %s, line %d: %s\n", g_test, line, what);
++}
++#define CHECK(x) Check((x), __LINE__, #x)
++
++fs::path g_work;
++std::mt19937 g_random(20261229);
++
++Bytes Noise(size_t size) {
++  Bytes out(size);
++  for (auto& b : out) b = uint8_t(g_random());
++  return out;
++}
++void Write(const fs::path& path, const Bytes& data) {
++  fs::create_directories(path.parent_path());
++  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
++}
++Bytes ReadFile(const fs::path& path) {
++  std::ifstream f(path, std::ios::binary);
++  return Bytes(std::istreambuf_iterator<char>(f), {});
++}
++
++uint64_t Fnv(const uint8_t* p, size_t n, uint64_t h = 14695981039346656037ull) {
++  for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 1099511628211ull;
++  return h;
++}
++
++struct Range {
++  uint64_t offset;
++  Bytes data;
++};
++// A patch file for 'original', whose first 'checked' bytes have to match.
++Bytes MakePatch(const Bytes& original, uint64_t patched_size, const std::vector<Range>& ranges, uint64_t checked = 64) {
++  Bytes head(64 + 24 * ranges.size()), data;
++  auto put = [&](size_t at, uint64_t value, size_t size) { std::memcpy(head.data() + at, &value, size); };
++  std::memcpy(head.data(), "RXPATCH1", 8);
++  put(8, ranges.size(), 4);
++  put(16, original.size(), 8);
++  put(24, patched_size, 8);
++  put(32, 0, 8);
++  put(40, checked, 8);
++  put(48, Fnv(original.data(), checked), 8);
++  for (size_t i = 0; i < ranges.size(); ++i) {
++    put(64 + 24 * i, ranges[i].offset, 8);
++    put(72 + 24 * i, ranges[i].data.size(), 8);
++    put(80 + 24 * i, head.size() + data.size(), 8);
++    data.insert(data.end(), ranges[i].data.begin(), ranges[i].data.end());
++  }
++  put(56, Fnv(head.data() + 64, head.size() - 64, Fnv(head.data(), 56)), 8);
++  head.insert(head.end(), data.begin(), data.end());
++  return head;
++}
++// The hash over the patch's own tables again, after a test has damaged them on purpose.
++Bytes Rehash(Bytes patch) {
++  uint32_t ranges;
++  std::memcpy(&ranges, patch.data() + 8, 4);
++  const size_t table = std::min(size_t(ranges) * 24, patch.size() - 64);
++  const uint64_t hash = Fnv(patch.data() + 64, table, Fnv(patch.data(), 56));
++  std::memcpy(patch.data() + 56, &hash, 8);
++  return patch;
++}
++Bytes Apply(Bytes original, uint64_t patched_size, const std::vector<Range>& ranges) {
++  original.resize(patched_size);
++  for (const Range& r : ranges) std::copy(r.data.begin(), r.data.end(), original.begin() + ptrdiff_t(r.offset));
++  return original;
++}
++
++// The game's folder, mounted as the runtime does.
++struct Game {
++  explicit Game(const std::vector<std::pair<std::string, Bytes>>& files) {
++    fs::remove_all(g_work);
++    for (const auto& [name, data] : files) Write(root / name, data);
++    Mount();
++  }
++  void Mount(bool read_only = true) {
++    device = std::make_unique<HostPathDevice>("\\Device\\Harddisk0\\Partition1", root, read_only);
++    CHECK(device->Initialize());
++  }
++  Entry* Find(const char* path) { return device->ResolvePath(path); }
++  // What the game reads: in one go, and in small steps through the read-ahead window.
++  Bytes Read(const char* path, size_t step = 0) {
++    Entry* entry = Find(path);
++    File* file = nullptr;
++    if (!entry || entry->Open(FileAccess::kGenericRead, &file) != X_STATUS_SUCCESS) return {};
++    Bytes out(entry->size() + 100);  // the game may ask for more than there is
++    size_t at = 0, got = 0;
++    do {
++      const size_t want = step ? std::min(step, out.size() - at) : out.size() - at;
++      if (file->ReadSync(std::span(out.data() + at, want), at, &got) != X_STATUS_SUCCESS) break;
++      at += got;
++    } while (got && at < out.size());
++    file->Destroy();
++    out.resize(at);
++    return out;
++  }
++
++  fs::path root = g_work / "game_root", overlay = g_work / "overlay", patches = g_work / "patches";
++  std::unique_ptr<HostPathDevice> device;
++};
++
++const char kMovie[] = "media\\movie\\Open.usm", kArchive[] = "media\\data000.cpk";
++
++void OverlayFileWins() {
++  const Bytes old = Noise(300'000), next = Noise(800'001);
++  Game g({{"media/movie/Open.usm", old}, {"media/movie/End.usm", old}, {"default.xex", Noise(10)}});
++  Write(g.overlay / "media/movie/Open.usm", next);
++  CHECK(g.device->ApplyOverlay(g.overlay) == 1);
++  CHECK(g.Find(kMovie)->size() == next.size());
++  CHECK(g.Find(kMovie)->allocation_size() == 0xC3600);
++  CHECK(g.Read(kMovie) == next);
++  CHECK(g.Read(kMovie, 60'000) == next);
++  g.Find(kMovie)->update();
++  CHECK(g.Find(kMovie)->size() == next.size());
++  CHECK(g.Read("media\\movie\\End.usm") == old);
++}
++void OverlayIgnoresCapitals() {
++  const Bytes next = Noise(5000);
++  Game g({{"media/movie/Open.usm", Noise(100)}});
++  Write(g.overlay / "Media/MOVIE/open.USM", next);
++  CHECK(g.device->ApplyOverlay(g.overlay) == 1);
++  CHECK(g.Read(kMovie) == next);
++}
++void OverlayAddsNothing() {
++  Game g({{"media/movie/Open.usm", Noise(100)}, {"media/data", Noise(7)}});
++  Write(g.overlay / "media/movie/Other.usm", Noise(5));
++  Write(g.overlay / "readme.txt", Noise(5));
++  Write(g.overlay / "extra/movie/Open.usm", Noise(5));
++  Write(g.overlay / "media/data/inside.bin", Noise(5));   // a folder with a file's name
++  fs::create_directories(g.overlay / "media/movie/Open.usm");  // and the reverse
++  CHECK(g.device->ApplyOverlay(g.overlay) == 0);
++  CHECK(!g.Find("media\\movie\\Other.usm") && !g.Find("readme.txt") && !g.Find("extra"));
++  CHECK(g.Find(kMovie)->size() == 100);
++  CHECK(g.Read("media\\data").size() == 7);
++}
++void NoOverlayChangesNothing() {
++  const Bytes old = Noise(1000);
++  Game g({{"media/movie/Open.usm", old}});
++  CHECK(g.device->ApplyOverlay(g.overlay) == 0);
++  CHECK(g.device->ApplyPatches(g.patches) == 0);
++  CHECK(g.Read(kMovie) == old);
++}
++void OverlayGoneIsTheGameAgain() {
++  // The folder's index (cache/vfs_index_*.bin) is written at the first start and read at the next ones.
++  const Bytes old = Noise(1000), next = Noise(2000);
++  Game g({{"media/movie/Open.usm", old}});
++  rex::cvar::SetFlagByName("vfs_index", "true");
++  Write(g.overlay / "media/movie/Open.usm", next);
++  for (int start = 0; start < 2; ++start) {
++    g.Mount();
++    CHECK(g.device->ApplyOverlay(g.overlay) == 1);
++    CHECK(g.Read(kMovie) == next);
++  }
++  fs::remove_all(g.overlay);
++  g.Mount();
++  CHECK(g.device->ApplyOverlay(g.overlay) == 0);
++  CHECK(g.Read(kMovie) == old);
++  rex::cvar::SetFlagByName("vfs_index", "false");
++}
++void WritableFoldersStayAsTheyAre() {
++  Game g({{"save.bin", Noise(10)}});
++  g.Mount(false);
++  Write(g.overlay / "save.bin", Noise(20));
++  CHECK(g.device->ApplyOverlay(g.overlay) == 0);
++  CHECK(g.device->ApplyPatches(g.overlay) == 0);
++  CHECK(g.Find("save.bin")->size() == 10);
++}
++
++// One change in the middle, two that touch, one across the old end up to the new one.
++struct Sample {
++  Bytes original = Noise(1'000'000);
++  std::vector<Range> ranges{{2'000, Noise(8)}, {500'000, Noise(70'000)}, {570'000, Noise(1)}, {999'000, Noise(601'000)}};
++  uint64_t size = 1'600'000;
++  Bytes expected = Apply(original, size, ranges);
++  Bytes patch = MakePatch(original, size, ranges);
++};
++void PatchedReads() {
++  const Sample s;
++  fs::remove_all(g_work);
++  Write(g_work / "original", s.original);
++  Write(g_work / "patch", s.patch);
++  std::string error;
++  auto patch = FilePatch::Load(g_work / "patch", &error);
++  CHECK(patch != nullptr);
++  if (!patch) return;
++  CHECK(patch->patched_size() == s.size);
++  auto original = FileHandle::OpenExisting(g_work / "original", FileAccess::kGenericRead);
++  CHECK(patch->Matches(*original, s.original.size(), &error));
++  auto file = FilePatch::Wrap(patch, std::move(original));
++  auto read = [&](size_t offset, size_t length) {
++    Bytes got(length, 0xEE);
++    size_t n = 0;
++    if (!file->Read(offset, got.data(), length, &n)) return false;
++    const size_t want = offset < s.size ? std::min(length, size_t(s.size - offset)) : 0;
++    return n == want && std::equal(got.begin(), got.begin() + ptrdiff_t(n), s.expected.begin() + ptrdiff_t(offset)) &&
++           std::all_of(got.begin() + ptrdiff_t(n), got.end(), [](uint8_t b) { return b == 0xEE; });
++  };
++  int wrong = 0;
++  for (int i = 0; i < 2000; ++i) {
++    // Around the places where one piece ends and the next begins, and past the end.
++    const size_t edges[] = {0, 2'000, 2'008, 500'000, 570'000, 570'001, 999'000, 1'000'000, 1'600'000};
++    const size_t edge = edges[g_random() % std::size(edges)], back = g_random() % 3000;
++    wrong += !read(i % 2 ? edge - std::min(edge, back) : g_random() % 1'700'000, 1 + g_random() % (i % 3 ? 5000 : 900'000));
++  }
++  CHECK(wrong == 0);
++  CHECK(read(0, 1'700'000));
++  CHECK(read(1'600'000, 10));
++  CHECK(read(5'000'000, 10));
++  size_t n = 0;
++  CHECK(!file->Write(0, "x", 1, &n));
++  CHECK(!file->SetLength(5));
++  CHECK(ReadFile(g_work / "original") == s.original);
++}
++void PatchThroughTheDevice() {
++  const Sample s;
++  Game g({{"media/data000.cpk", s.original}, {"media/data001.cpk", s.original}});
++  Write(g.patches / "Media/data000.CPK.rxpatch", s.patch);
++  Write(g.patches / "media/data009.cpk.rxpatch", s.patch);  // the game has no such file
++  Write(g.patches / "media/data001.cpk", s.patch);          // not a patch by its name
++  CHECK(g.device->ApplyPatches(g.patches) == 1);
++  CHECK(g.Find(kArchive)->size() == s.size);
++  CHECK(g.Find(kArchive)->allocation_size() == 1'600'000);
++  CHECK(!g.Find(kArchive)->can_map());
++  CHECK(g.Read(kArchive) == s.expected);
++  CHECK(g.Read(kArchive, 50'000) == s.expected);
++  CHECK(g.Read(kArchive, 300'000) == s.expected);
++  CHECK(g.Read(kArchive, 300'000) == s.expected);  // from the cache of large reads
++  g.Find(kArchive)->update();
++  CHECK(g.Find(kArchive)->size() == s.size);
++  CHECK(g.Read("media\\data001.cpk") == s.original);
++}
++void PatchesThatDoNotFit() {
++  const Sample s;
++  auto with = [&](size_t at, uint64_t value, size_t size = 8) {
++    Bytes p = s.patch;
++    std::memcpy(p.data() + at, &value, size);
++    return Rehash(p);
++  };
++  Bytes damaged = s.patch, original = s.original, longer = s.original;
++  damaged[70] ^= 1;
++  original[5] ^= 1;
++  longer.push_back(0);
++  const struct {
++    const char* what;
++    Bytes patch, original;
++  } cases[] = {
++      {"another file of the same size", s.patch, original},
++      {"another size", s.patch, longer},
++      {"an empty patch", {}, s.original},
++      {"another format", with(0, 0x3248435441505852), s.original},
++      {"a cut patch", Bytes(s.patch.begin(), s.patch.end() - 1), s.original},
++      {"a patch cut in its table", Bytes(s.patch.begin(), s.patch.begin() + 100), s.original},
++      {"a damaged table", damaged, s.original},
++      {"no end of ranges", with(8, 0xFFFFFFFF, 4), s.original},
++      {"ranges that overlap", with(64 + 48, 569'999), s.original},
++      {"a range past the end", with(64 + 72, 999'001), s.original},
++      {"a gap past the old end", with(24, 1'600'001), s.original},
++      {"a length that wraps around", with(64 + 8, ~0ull), s.original},
++      {"a patch that cuts the file", with(24, 999'999), s.original},
++      {"a check outside the file", with(40, 1'000'001), s.original},
++  };
++  // The cache of large reads knows files by their path in the game, and here one path is many files.
++  rex::cvar::SetFlagByName("sa2_io_ranges_mb", "0");
++  for (const auto& c : cases) {
++    Game g({{"media/data000.cpk", c.original}});
++    Write(g.patches / "media/data000.cpk.rxpatch", c.patch);
++    const size_t applied = g.device->ApplyPatches(g.patches);
++    const bool untouched = g.Find(kArchive)->size() == c.original.size() && g.Read(kArchive) == c.original;
++    if (applied || !untouched) std::printf("  (%s)\n", c.what);
++    CHECK(applied == 0);
++    CHECK(untouched);
++  }
++  rex::cvar::SetFlagByName("sa2_io_ranges_mb", "64");
++}
++void OverlayBeforePatch() {
++  // Someone's own copy of the archive in the overlay: the patch was not made for it.
++  const Sample s;
++  const Bytes own = Noise(4000);
++  Game g({{"media/data000.cpk", s.original}});
++  Write(g.overlay / "media/data000.cpk", own);
++  Write(g.patches / "media/data000.cpk.rxpatch", s.patch);
++  CHECK(g.device->ApplyOverlay(g.overlay) == 1);
++  CHECK(g.device->ApplyPatches(g.patches) == 0);
++  CHECK(g.Read(kArchive) == own);
++}
++
++const struct {
++  const char* name;
++  void (*run)();
++} kTests[] = {
++    {"a file in the overlay is read in place of the game's", OverlayFileWins},
++    {"the overlay's capitals don't matter", OverlayIgnoresCapitals},
++    {"the overlay adds no files", OverlayAddsNothing},
++    {"no overlay and no patches change nothing", NoOverlayChangesNothing},
++    {"without the overlay it is the game's file again", OverlayGoneIsTheGameAgain},
++    {"writable folders (saves) stay as they are", WritableFoldersStayAsTheyAre},
++    {"a patched file reads as if it were whole", PatchedReads},
++    {"the game reads the patched file", PatchThroughTheDevice},
++    {"patches that don't fit leave the game's file", PatchesThatDoNotFit},
++    {"a file in the overlay is not patched", OverlayBeforePatch},
++};
++
++int WritePatched(const char* original_path, const char* patch_path) {
++  std::string error;
++  auto patch = FilePatch::Load(patch_path, &error);
++  auto original = FileHandle::OpenExisting(original_path, FileAccess::kGenericRead);
++  if (!patch || !original || !patch->Matches(*original, fs::file_size(original_path), &error)) {
++    std::fprintf(stderr, "%s\n", error.c_str());
++    return 1;
++  }
++  auto file = FilePatch::Wrap(patch, std::move(original));
++  Bytes buffer(1 << 20);
++  for (size_t at = 0, n = 0; file->Read(at, buffer.data(), buffer.size(), &n) && n; at += n)
++    std::fwrite(buffer.data(), 1, n, stdout);
++  return 0;
++}
++
++}  // namespace
++
++int main(int argc, char** argv) {
++  if (argc == 3) return WritePatched(argv[1], argv[2]);
++  g_work = fs::temp_directory_path() / ("mgr-file-changes-" + std::to_string(std::random_device{}()));
++  rex::cvar::SetFlagByName("vfs_index", "false");
++  int failed = 0;
++  for (const auto& test : kTests) {
++    const int before = g_failures;
++    g_test = test.name;
++    test.run();
++    if (g_failures == before) std::printf("  ok   %s\n", test.name);
++    failed += g_failures != before;
++  }
++  fs::remove_all(g_work);
++  std::printf("%d of %zu failed\n", failed, std::size(kTests));
++  return failed != 0;
++}
+diff --git a/app/tests/test_mgr_frame_pace.cpp b/app/tests/test_mgr_frame_pace.cpp
+new file mode 100644
+index 0000000..13adf66
+--- /dev/null
++++ b/app/tests/test_mgr_frame_pace.cpp
+@@ -0,0 +1,38 @@
++// The log's count of late frames (renut_engine/perf/frame_pace.h). An average of 60 fps can hide stutter; this can't.
++// clang++ -std=c++20 -I app/src app/tests/test_mgr_frame_pace.cpp -o pace && ./pace
++#include "renut_engine/perf/frame_pace.h"
++
++#include <cmath>
++#include <cstdio>
++
++using renut::frame_stats::FramePace;
++
++static int g_failed = 0;
++#define CHECK(x) \
++  if (!(x)) std::printf("FAIL line %d: %s\n", __LINE__, #x), ++g_failed
++
++int main() {
++  FramePace pace;
++  FramePace::Report none = pace.Take();
++  CHECK(none.frames == 0 && none.late == 0 && none.average_ms == 0.0 && none.worst_ms == 0.0);
++
++  for (int i = 0; i < 598; ++i) pace.Add(i % 2 ? 16.1 : 17.26);  // on time, with a thread's jitter
++  pace.Add(33.4);  // one refresh missed
++  pace.Add(50.0);  // two
++  FramePace::Report r = pace.Take();
++  CHECK(r.frames == 600);
++  CHECK(r.late == 2);
++  CHECK(r.missed_two == 1);
++  CHECK(r.worst_ms == 50.0);
++  CHECK(std::abs(r.average_ms - (598 * 16.68 + 83.4) / 600) < 1e-9);
++
++  r = pace.Take();
++  CHECK(r.frames == 0 && r.late == 0 && r.missed_two == 0 && r.worst_ms == 0.0);
++
++  // The game's own cutscenes run at 30: every frame takes two refreshes and none is a stutter of more.
++  for (int i = 0; i < 300; ++i) pace.Add(33.37);
++  r = pace.Take();
++  CHECK(r.late == 300 && r.missed_two == 0);
++  std::printf("%s\n", g_failed ? "failed" : "ok");
++  return g_failed != 0;
++}
+diff --git a/app/tests/test_mgr_ps4_pad.cpp b/app/tests/test_mgr_ps4_pad.cpp
+new file mode 100644
+index 0000000..ef17e88
+--- /dev/null
++++ b/app/tests/test_mgr_ps4_pad.cpp
+@@ -0,0 +1,310 @@
++// The PS4 port's controls, on the PC: the real pad driver, the menus' pad reader and the real developer overlay, fed by a
++// simulated DualShock 4. The port has no menu of its own: every button is the game's, and the touch pad does nothing.
++// Back (the codec) is OPTIONS held, Start is OPTIONS tapped, L3+R3 is the game's Ripper Mode.
++// Built and run by run_mgr_ps4_pad_test.sh.
++
++#include <cstdio>
++#include <cstring>
++#include <iterator>
++#include <memory>
++#include <string>
++#include <utility>
 +#include <vector>
 +
 +#include <imgui.h>
@@ -5020,14 +5482,8 @@ index 0000000..d3d74d7
 +#include <rex/ui/imgui_drawer.h>
 +#include <rex/ui/ps4_imgui_input.h>
 +
-+#include "mgr_ps4_menu.h"
++#include "mgr_ps4_dev.h"
 +#include "renut_engine/perf/frame_stats.h"
-+
-+REXCVAR_DEFINE_INT32(sa2_render_height_handheld, 720, "Test", "");
-+REXCVAR_DEFINE_INT32(sa2_render_height_docked, 720, "Test", "");
-+REXCVAR_DEFINE_BOOL(renut_fsr, true, "Test", "");
-+REXCVAR_DEFINE_DOUBLE(renut_fsr_sharpness, 0.2, "Test", "");
-+REXCVAR_DEFINE_BOOL(kernel_wait_report, true, "Test", "");
 +
 +// The console: one user, whose pad is g_pad.
 +static OrbisPadData g_pad{};
@@ -5049,8 +5505,9 @@ index 0000000..d3d74d7
 +  return 0;
 +}
 +const char* ps4_diag_data_dir(void) { return "/tmp"; }
++static int g_profiles = 0;
 +void ps4_profile_set_enabled(int) {}
-+bool ps4_profile_start(double, const char*) { return false; }
++bool ps4_profile_start(double, const char*) { return ++g_profiles, true; }
 +int ps4_profile_running(void) { return 0; }
 +}
 +static uint64_t g_now_ms = 1000;
@@ -5075,7 +5532,10 @@ index 0000000..d3d74d7
 +// One run of the game: frames in which the game reads its pad and the menus are drawn, in either order.
 +class Session {
 + public:
-+  explicit Session(bool game_first) : game_first_(game_first), driver_(nullptr, 0) {
++  Session(bool game_first, int counter, bool profile_button) : game_first_(game_first), driver_(nullptr, 0) {
++    g_profiles = 0;
++    rex::cvar::SetFlagByName("mgr_frame_counter", std::to_string(counter));
++    rex::cvar::SetFlagByName("mgr_profile_button", profile_button ? "true" : "false");
 +    g_pad = {};
 +    g_pad.connected = 1;
 +    g_pad.leftStick = g_pad.rightStick = {128, 128};
@@ -5088,13 +5548,12 @@ index 0000000..d3d74d7
 +    driver_.Setup();
 +    driver_.set_is_active_callback([] { return rex::ui::ps4::GameReceivesGamepad(ImGui::GetIO()); });
 +    FindPad();
-+    menu_ = mgr::ps4::CreateQuickMenu(reinterpret_cast<rex::ui::ImGuiDrawer*>(this),
-+                                      std::filesystem::temp_directory_path() / "mgr-quick-menu-test.toml");
++    overlay_ = mgr::ps4::CreateDevOverlay(reinterpret_cast<rex::ui::ImGuiDrawer*>(this));
 +    Run(3);
 +    seen_ = 0;
 +  }
 +  ~Session() {
-+    menu_.reset();
++    overlay_.reset();
 +    ImGui::DestroyContext();
 +  }
 +
@@ -5121,10 +5580,14 @@ index 0000000..d3d74d7
 +    Run(20);
 +  }
 +
-+  bool MenuOpen() const {
-+    const ImGuiWindow* w = ImGui::FindWindowByName("Metal Gear Rising: Revengeance##mgr-quick-menu");
-+    return w && w->WasActive;
++  bool HasOverlay() const { return overlay_ != nullptr; }
++  // How many windows of the port are on the screen.
++  int Windows() const {
++    int shown = 0;
++    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) shown += w->WasActive && !w->IsFallbackWindow;
++    return shown;
 +  }
++  int Profiles() const { return g_profiles; }
 +  // The buttons the game has seen down since the last call.
 +  uint16_t GameSaw() { return std::exchange(seen_, uint16_t(0)); }
 +
@@ -5154,7 +5617,7 @@ index 0000000..d3d74d7
 +    rex::ui::ps4::ReadUiEntry(entry);
 +    rex::ui::ps4::ApplyEntry(io, entry);
 +    ImGui::NewFrame();
-+    menu_->Draw();
++    if (overlay_) overlay_->Draw();
 +    ImGui::Render();
 +    for (ImTextureData* t : ImGui::GetPlatformIO().Textures) t->SetStatus(ImTextureStatus_OK);
 +  }
@@ -5162,7 +5625,7 @@ index 0000000..d3d74d7
 +  bool game_first_;
 +  rex::input::ps4::PS4InputDriver driver_;
 +  rex::input::DeviceId id_{};
-+  std::unique_ptr<rex::ui::ImGuiDialog> menu_;
++  std::unique_ptr<rex::ui::ImGuiDialog> overlay_;
 +  uint16_t seen_ = 0;
 +};
 +
@@ -5175,71 +5638,59 @@ index 0000000..d3d74d7
 +}
 +#define CHECK(x) Check((x), #x)
 +
++// The pad's buttons and what the game sees of them. OPTIONS and the touch pad have tests of their own.
++constexpr std::pair<uint32_t, uint16_t> kButtons[] = {
++    {ORBIS_PAD_BUTTON_CROSS, rex::input::X_INPUT_GAMEPAD_A},
++    {ORBIS_PAD_BUTTON_CIRCLE, rex::input::X_INPUT_GAMEPAD_B},
++    {ORBIS_PAD_BUTTON_SQUARE, rex::input::X_INPUT_GAMEPAD_X},
++    {ORBIS_PAD_BUTTON_TRIANGLE, rex::input::X_INPUT_GAMEPAD_Y},
++    {ORBIS_PAD_BUTTON_UP, rex::input::X_INPUT_GAMEPAD_DPAD_UP},
++    {ORBIS_PAD_BUTTON_DOWN, rex::input::X_INPUT_GAMEPAD_DPAD_DOWN},
++    {ORBIS_PAD_BUTTON_LEFT, rex::input::X_INPUT_GAMEPAD_DPAD_LEFT},
++    {ORBIS_PAD_BUTTON_RIGHT, rex::input::X_INPUT_GAMEPAD_DPAD_RIGHT},
++    {ORBIS_PAD_BUTTON_L1, rex::input::X_INPUT_GAMEPAD_LEFT_SHOULDER},
++    {ORBIS_PAD_BUTTON_R1, rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER},
++    {ORBIS_PAD_BUTTON_L3, rex::input::X_INPUT_GAMEPAD_LEFT_THUMB},
++    {ORBIS_PAD_BUTTON_R3, rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB},
++};
++
 +struct Test {
 +  const char* name;
 +  void (*run)(Session&);
++  int counter = 0;
++  bool profile_button = false;
 +};
++void EveryButtonIsTheGames(Session& s) {
++  for (const auto& [button, seen] : kButtons) {
++    s.Press(button, kHold);
++    CHECK(s.GameSaw() == seen);
++    s.Release();
++    s.GameSaw();  // the frame in which the driver still saw it down
++  }
++}
 +const Test kTests[] = {
-+    {"L3+R3 reaches the game and opens no menu",
++    {"a player sees nothing of the port",
 +     [](Session& s) {
-+       s.Press(ORBIS_PAD_BUTTON_L3 | ORBIS_PAD_BUTTON_R3, kHold);
-+       CHECK(!s.MenuOpen());
-+       CHECK(s.GameSaw() == kSticks);
-+       s.Press(ORBIS_PAD_BUTTON_L3 | ORBIS_PAD_BUTTON_R3);
-+       CHECK(s.GameSaw() == kSticks);
++       CHECK(!s.HasOverlay());
++       CHECK(s.Windows() == 0);
 +     }},
-+    {"a short touch pad click does nothing",
++    {"every button is the game's", EveryButtonIsTheGames},
++    {"the touch pad does nothing, tapped or held",
 +     [](Session& s) {
 +       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD);
-+       CHECK(!s.MenuOpen());
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, 5 * kHold);
++       CHECK(s.Windows() == 0);
 +       CHECK(s.GameSaw() == 0);
++       CHECK(s.Profiles() == 0);
 +     }},
-+    {"the touch pad held not quite long enough does nothing",
++    {"L3+R3 reaches the game",
 +     [](Session& s) {
-+       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, kAlmost);
-+       CHECK(!s.MenuOpen());
-+       CHECK(s.GameSaw() == 0);
-+     }},
-+    {"a short touch pad click in a long frame does nothing",
-+     [](Session& s) {
-+       s.LongFrame(ORBIS_PAD_BUTTON_TOUCH_PAD, 1000);
-+       s.Release();
-+       CHECK(!s.MenuOpen());
-+     }},
-+    {"the touch pad held opens the menu and stays hidden from the game",
-+     [](Session& s) {
-+       s.Press(ORBIS_PAD_BUTTON_TOUCH_PAD, kHold);
-+       CHECK(s.MenuOpen());
-+       s.Release();
-+       CHECK(s.MenuOpen());
-+       CHECK(s.GameSaw() == 0);
-+     }},
-+    {"the touch pad held on and on opens the menu once",
-+     [](Session& s) {
-+       s.Press(ORBIS_PAD_BUTTON_TOUCH_PAD, 5 * kHold);
-+       CHECK(s.MenuOpen());
-+     }},
-+    {"the touch pad held again closes the menu",
-+     [](Session& s) {
-+       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, kHold);
-+       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, kHold);
-+       CHECK(!s.MenuOpen());
-+       CHECK(s.GameSaw() == 0);
-+       s.Tap(ORBIS_PAD_BUTTON_CROSS);
-+       CHECK(s.GameSaw() == rex::input::X_INPUT_GAMEPAD_A);
-+     }},
-+    {"Circle closes the menu and the game never sees it",
-+     [](Session& s) {
-+       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, kHold);
-+       CHECK(s.MenuOpen());
-+       s.Tap(ORBIS_PAD_BUTTON_CIRCLE);
-+       CHECK(!s.MenuOpen());
-+       CHECK(s.GameSaw() == 0);
++       s.Press(ORBIS_PAD_BUTTON_L3 | ORBIS_PAD_BUTTON_R3, kHold);
++       CHECK(s.GameSaw() == kSticks);
 +     }},
 +    {"OPTIONS tapped is Start, then nothing",
 +     [](Session& s) {
 +       s.Tap(ORBIS_PAD_BUTTON_OPTIONS);
-+       CHECK(!s.MenuOpen());
 +       CHECK(s.GameSaw() == kStart);
 +       s.Release();
 +       CHECK(s.GameSaw() == 0);
@@ -5254,7 +5705,6 @@ index 0000000..d3d74d7
 +       s.GameSaw();
 +       s.Release();
 +       CHECK(s.GameSaw() == 0);
-+       CHECK(!s.MenuOpen());
 +     }},
 +    {"OPTIONS held sends no Start when it is released",
 +     [](Session& s) {
@@ -5263,20 +5713,38 @@ index 0000000..d3d74d7
 +       s.Release();
 +       CHECK(s.GameSaw() == 0);
 +     }},
-+    {"OPTIONS tapped in the menu does not reach the game later",
-+     [](Session& s) {
-+       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, kHold);
-+       s.Tap(ORBIS_PAD_BUTTON_OPTIONS);
-+       s.Tap(ORBIS_PAD_BUTTON_CIRCLE);
-+       CHECK(!s.MenuOpen());
-+       CHECK(s.GameSaw() == 0);
-+     }},
 +    {"a pad lost while OPTIONS is down sends no Start when it is back",
 +     [](Session& s) {
 +       s.Press(ORBIS_PAD_BUTTON_OPTIONS);
 +       s.Reconnect(0);
 +       CHECK(s.GameSaw() == 0);
 +     }},
++    {"the developers' counter is drawn", [](Session& s) { CHECK(s.Windows() == 1); }, 1},
++    {"with the counter every button is still the game's", EveryButtonIsTheGames, 2},
++    {"with the counter alone the touch pad does nothing",
++     [](Session& s) {
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, kHold);
++       CHECK(s.Profiles() == 0);
++     },
++     1},
++    {"the developers' button starts one profile when the touch pad is held",
++     [](Session& s) {
++       CHECK(s.Windows() == 0);
++       s.Press(ORBIS_PAD_BUTTON_TOUCH_PAD, 5 * kHold);
++       CHECK(s.Profiles() == 1);
++       s.Release();
++       CHECK(s.GameSaw() == 0);
++     },
++     0, true},
++    {"the developers' button ignores a touch pad that is not held long enough",
++     [](Session& s) {
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD);
++       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, kAlmost);
++       s.LongFrame(ORBIS_PAD_BUTTON_TOUCH_PAD, 1000);
++       s.Release();
++       CHECK(s.Profiles() == 0);
++     },
++     0, true},
 +};
 +
 +}  // namespace
@@ -5289,7 +5757,7 @@ index 0000000..d3d74d7
 +      const int before = g_failures;
 +      g_test = test.name;
 +      {
-+        Session session(game_first);
++        Session session(game_first, test.counter, test.profile_button);
 +        test.run(session);
 +      }
 +      if (g_failures == before) std::printf("  ok   %s\n", test.name);
@@ -5634,6 +6102,159 @@ index d876846..6f89b82 100644
  template <class, class>
  struct clock_time_conversion {};
  
+diff --git a/sdk/include/rex/filesystem/devices/host_path_device.h b/sdk/include/rex/filesystem/devices/host_path_device.h
+index adb21eb..e3402af 100644
+--- a/sdk/include/rex/filesystem/devices/host_path_device.h
++++ b/sdk/include/rex/filesystem/devices/host_path_device.h
+@@ -12,6 +12,7 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <filesystem>
+ #include <string>
+ 
+ #include <rex/filesystem/device.h>
+@@ -47,6 +48,18 @@ class HostPathDevice : public Device {
+   void Dump(string::StringBuffer* string_buffer) override;
+   Entry* ResolvePath(const std::string_view path) override;
+ 
++  /*
++   * Changes to the game that leave the user's copy of it as it is. After Initialize (the saved index must list the
++   * folder's own files), before the guest runs, and only on read-only devices. Names match whatever their capitals.
++   * Nothing is added: a file without a counterpart in the game is named in the log and left out. Both return how many
++   * files changed.
++   *
++   * ApplyOverlay: the files of 'folder', which is laid out as the game's, are opened in place of the game's.
++   * ApplyPatches: <game file>.rxpatch in 'folder' changes parts of that file (file_patch.h), if it was made for it.
++   */
++  size_t ApplyOverlay(const std::filesystem::path& folder);
++  size_t ApplyPatches(const std::filesystem::path& folder);
++
+   bool is_read_only() const override { return read_only_; }
+   // NOTE(tomc): When true, host file handles open with FILE_SHARE_DELETE so an open read
+   // handle (e.g. a save-slot preview) does not block an overwrite's
+@@ -66,6 +79,9 @@ class HostPathDevice : public Device {
+ 
+  private:
+   void PopulateEntry(HostPathEntry* parent_entry);
++  size_t OverlayDirectory(const std::filesystem::path& folder, HostPathEntry* directory);
++  size_t PatchDirectory(const std::filesystem::path& folder, HostPathEntry* directory);
++  bool PatchFile(const std::filesystem::path& patch_path, HostPathEntry* entry);
+ 
+   // On-disk index of the tree (backlog U2, host_path_index.cpp). Read-only devices only.
+   bool ActiveIndex() const;
+diff --git a/sdk/include/rex/filesystem/devices/host_path_entry.h b/sdk/include/rex/filesystem/devices/host_path_entry.h
+index f048179..b2338d5 100644
+--- a/sdk/include/rex/filesystem/devices/host_path_entry.h
++++ b/sdk/include/rex/filesystem/devices/host_path_entry.h
+@@ -11,6 +11,7 @@
+ 
+ #pragma once
+ 
++#include <memory>
+ #include <string>
+ 
+ #include <rex/filesystem.h>
+@@ -18,6 +19,7 @@
+ 
+ namespace rex::filesystem {
+ 
++class FilePatch;
+ class HostPathDevice;
+ 
+ class HostPathEntry : public Entry {
+@@ -50,10 +52,14 @@ class HostPathEntry : public Entry {
+     children_complete_ = false;
+   }
+ 
++  // Whether its content is not the game folder's: a file of the overlay, or patched (HostPathDevice::ApplyOverlay and
++  // ApplyPatches).
++  bool changed() const { return changed_; }
++
+   X_STATUS Open(uint32_t desired_access, File** out_file) override;
+   bool Truncate() override;
+ 
+-  bool can_map() const override { return true; }
++  bool can_map() const override { return !patch_; }  // a patched file is only whole when it is read
+   std::unique_ptr<memory::MappedMemory> OpenMapped(memory::MappedMemory::Mode mode, size_t offset,
+                                                    size_t length) override;
+   void update() override;
+@@ -72,6 +78,8 @@ class HostPathEntry : public Entry {
+ 
+   std::filesystem::path host_path_;
+   bool children_complete_ = false;
++  bool changed_ = false;
++  std::shared_ptr<const FilePatch> patch_;
+ };
+ 
+ }  // namespace rex::filesystem
+diff --git a/sdk/include/rex/filesystem/file_patch.h b/sdk/include/rex/filesystem/file_patch.h
+new file mode 100644
+index 0000000..a9c3c81
+--- /dev/null
++++ b/sdk/include/rex/filesystem/file_patch.h
+@@ -0,0 +1,61 @@
++/**
++ * Changed parts of a read-only file, kept in a file of their own (mgr-ps4).
++ *
++ * A port can so change a few files inside a large archive of the game (menu pictures in a .cpk) and leave the user's
++ * copy as it is: the reads of the archive get the changed bytes, everything else comes from the copy. Nothing about it
++ * is a game's own; HostPathDevice::ApplyPatches uses it for a whole folder.
++ *
++ * The file (<game file>.rxpatch, little-endian; scripts/dumps/cpk_patch.py in MGR-PS4 writes it):
++ *   char[8]  "RXPATCH1"
++ *   uint32   number of ranges, uint32 0
++ *   uint64   size of the original, uint64 size of the patched file (not smaller)
++ *   uint64   offset, length and FNV-1a 64 of the part of the original that says it is the right one
++ *   uint64   FNV-1a 64 of the 56 bytes above and the table below
++ *   per range: uint64 offset in the patched file, uint64 length, uint64 place of its bytes in this file
++ *   the bytes
++ * Ranges are sorted and don't overlap. The ones past the original's end cover it without a gap.
++ */
++#pragma once
++
++#include <cstdint>
++#include <filesystem>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include <rex/filesystem.h>
++
++namespace rex::filesystem {
++
++class FilePatch {
++ public:
++  // Null, with the reason in *error, for a file that is not a whole and sound patch. The changed bytes stay on the disk.
++  static std::shared_ptr<const FilePatch> Load(const std::filesystem::path& path, std::string* error);
++
++  // Whether it was made for this file, which is 'size' bytes long.
++  bool Matches(FileHandle& original, uint64_t size, std::string* error) const;
++
++  uint64_t patched_size() const { return patched_size_; }
++
++  // The patched file, for reading only. Safe for reads from several threads, as the original's handle is.
++  static std::unique_ptr<FileHandle> Wrap(std::shared_ptr<const FilePatch> patch, std::unique_ptr<FileHandle> original);
++
++ private:
++  friend class PatchedFileHandle;
++
++  struct Range {
++    uint64_t offset;
++    uint64_t length;
++    uint64_t data;
++  };
++
++  std::unique_ptr<FileHandle> file_;
++  std::vector<Range> ranges_;
++  uint64_t original_size_ = 0;
++  uint64_t patched_size_ = 0;
++  uint64_t check_offset_ = 0;
++  uint64_t check_length_ = 0;
++  uint64_t check_hash_ = 0;
++};
++
++}  // namespace rex::filesystem
 diff --git a/sdk/include/rex/hook.h b/sdk/include/rex/hook.h
 index 3e980d4..9bac7bd 100644
 --- a/sdk/include/rex/hook.h
@@ -5998,7 +6619,7 @@ index bae1eb6..c1e2b2c 100644
    std::vector<uint8_t> stack_;
 diff --git a/sdk/include/rex/ui/ps4_imgui_input.h b/sdk/include/rex/ui/ps4_imgui_input.h
 new file mode 100644
-index 0000000..76400d9
+index 0000000..b1c3be5
 --- /dev/null
 +++ b/sdk/include/rex/ui/ps4_imgui_input.h
 @@ -0,0 +1,143 @@
@@ -6019,8 +6640,8 @@ index 0000000..76400d9
 +/*
 + * The menus with the DualShock 4
 + *
-+ * The PS4 has no mouse or keyboard for the menus (the SDK's, and an app's own such as MGR's quick menu): the
-+ * pad of the user who started the app drives them, as switch_imgui_input.h does on the Switch.
++ * The PS4 has no mouse or keyboard for the menus (the SDK's, and an app's own): the pad of the user who started the app
++ * drives them, as switch_imgui_input.h does on the Switch.
 + *
 + *  - window_ps4.cpp reads the pad (ReadUiEntry): libScePad's state through the handle the input driver opened
 + *    (scePadGetHandle), so the menus have it even while the game does not poll (loading screens).
@@ -8313,6 +8934,369 @@ index 7b62c54..ec436b6 100644
    thread->handle_.ClaimJoin();  // before signaling: a waiter woken below must not join it too
  #endif
  
+diff --git a/sdk/src/filesystem/CMakeLists.txt b/sdk/src/filesystem/CMakeLists.txt
+index 9385f6c..9b78f66 100644
+--- a/sdk/src/filesystem/CMakeLists.txt
++++ b/sdk/src/filesystem/CMakeLists.txt
+@@ -1,6 +1,7 @@
+ add_library(rexfilesystem OBJECT
+     device.cpp
+     entry.cpp
++    file_patch.cpp
+     virtual_file_system.cpp
+     devices/disc_image_device.cpp
+     devices/disc_image_entry.cpp
+diff --git a/sdk/src/filesystem/devices/host_path_device.cpp b/sdk/src/filesystem/devices/host_path_device.cpp
+index 25ca9e6..ec2e4fd 100644
+--- a/sdk/src/filesystem/devices/host_path_device.cpp
++++ b/sdk/src/filesystem/devices/host_path_device.cpp
+@@ -19,6 +19,7 @@
+ #include <rex/cvar.h>
+ #include <rex/filesystem.h>
+ #include <rex/filesystem/devices/host_path_device.h>
++#include <rex/filesystem/file_patch.h>
+ #include <rex/logging.h>
+ #include <rex/math.h>
+ #include <rex/string/utf8.h>
+@@ -252,4 +253,108 @@ void HostPathDevice::PopulateEntry(HostPathEntry* parent_entry) {
+   }
+ }
+ 
++namespace {
++constexpr std::string_view kPatchSuffix = ".rxpatch";
++
++// Calls fn(name, path, information) for everything in 'folder'. The type is asked for again: ListFiles takes it from
++// the directory, and not every file system says it there.
++template <typename Fn>
++void ForEachIn(const std::filesystem::path& folder, Fn&& fn) {
++  for (const auto& listed : rex::filesystem::ListFiles(folder)) {
++    const auto path = folder / listed.name;
++    rex::filesystem::FileInfo info;
++    if (rex::filesystem::GetInfo(path, &info)) {
++      fn(rex::path_to_utf8(listed.name), path, info);
++    }
++  }
++}
++
++bool IsDirectory(const Entry* entry) { return (entry->attributes() & kFileAttributeDirectory) != 0; }
++}  // namespace
++
++size_t HostPathDevice::ApplyOverlay(const std::filesystem::path& folder) {
++  std::error_code none;
++  if (!read_only_ || !root_entry_ || !std::filesystem::is_directory(folder, none)) {
++    REXFS_INFO("[overlay] no folder {}: the game reads its own files", rex::path_to_utf8(folder));
++    return 0;
++  }
++  const size_t replaced = OverlayDirectory(folder, static_cast<HostPathEntry*>(root_entry_.get()));
++  REXFS_INFO("[overlay] {} of the game's files come from {}", replaced, rex::path_to_utf8(folder));
++  return replaced;
++}
++
++size_t HostPathDevice::OverlayDirectory(const std::filesystem::path& folder, HostPathEntry* directory) {
++  size_t replaced = 0;
++  ForEachIn(folder, [&](const std::string& name, const std::filesystem::path& path, const FileInfo& info) {
++    auto* entry = static_cast<HostPathEntry*>(directory->GetChild(name));
++    const bool is_directory = info.type == FileInfo::Type::kDirectory;
++    if (!entry || IsDirectory(entry) != is_directory) {
++      REXFS_WARN("[overlay] {} is not in the game: left out", rex::path_to_utf8(path));
++    } else if (is_directory) {
++      replaced += OverlayDirectory(path, entry);
++    } else {
++      REXFS_INFO("[overlay] {}: {} bytes in place of {}", entry->path(), info.total_size, entry->size());
++      entry->host_path_ = path;
++      entry->changed_ = true;
++      entry->update();
++      ++replaced;
++    }
++  });
++  return replaced;
++}
++
++size_t HostPathDevice::ApplyPatches(const std::filesystem::path& folder) {
++  std::error_code none;
++  if (!read_only_ || !root_entry_ || !std::filesystem::is_directory(folder, none)) {
++    REXFS_INFO("[patch] no folder {}: nothing is patched", rex::path_to_utf8(folder));
++    return 0;
++  }
++  return PatchDirectory(folder, static_cast<HostPathEntry*>(root_entry_.get()));
++}
++
++size_t HostPathDevice::PatchDirectory(const std::filesystem::path& folder, HostPathEntry* directory) {
++  size_t patched = 0;
++  ForEachIn(folder, [&](std::string name, const std::filesystem::path& path, const FileInfo& info) {
++    const bool is_directory = info.type == FileInfo::Type::kDirectory;
++    if (!is_directory) {
++      if (!name.ends_with(kPatchSuffix)) {
++        return;
++      }
++      name.resize(name.size() - kPatchSuffix.size());
++    }
++    auto* entry = static_cast<HostPathEntry*>(directory->GetChild(name));
++    if (!entry || IsDirectory(entry) != is_directory) {
++      REXFS_WARN("[patch] {} is for something the game doesn't have: left out", rex::path_to_utf8(path));
++    } else if (is_directory) {
++      patched += PatchDirectory(path, entry);
++    } else {
++      patched += PatchFile(path, entry);
++    }
++  });
++  return patched;
++}
++
++bool HostPathDevice::PatchFile(const std::filesystem::path& patch_path, HostPathEntry* entry) {
++  std::string error;
++  auto patch = FilePatch::Load(patch_path, &error);
++  if (patch) {
++    auto original = rex::filesystem::FileHandle::OpenExisting(entry->host_path_, FileAccess::kGenericRead);
++    if (!original) {
++      error = "the game's file can't be opened";
++      patch.reset();
++    } else if (!patch->Matches(*original, entry->size(), &error)) {
++      patch.reset();
++    }
++  }
++  if (!patch) {
++    REXFS_WARN("[patch] {} is not used, the game's own file is: {}", rex::path_to_utf8(patch_path), error);
++    return false;
++  }
++  entry->patch_ = std::move(patch);
++  entry->changed_ = true;
++  entry->update();
++  REXFS_INFO("[patch] {} is changed by {}", entry->path(), rex::path_to_utf8(patch_path));
++  return true;
++}
++
+ }  // namespace rex::filesystem
+diff --git a/sdk/src/filesystem/devices/host_path_entry.cpp b/sdk/src/filesystem/devices/host_path_entry.cpp
+index 65a2e9b..23fc180 100644
+--- a/sdk/src/filesystem/devices/host_path_entry.cpp
++++ b/sdk/src/filesystem/devices/host_path_entry.cpp
+@@ -16,6 +16,7 @@
+ #include <rex/filesystem.h>
+ #include <rex/filesystem/device.h>
+ #include <rex/filesystem/devices/host_path_device.h>
++#include <rex/filesystem/file_patch.h>
+ #include <rex/logging.h>
+ #include <rex/math.h>
+ #include <rex/memory/mapped_memory.h>
+@@ -78,7 +79,7 @@ X_STATUS HostPathEntry::Open(uint32_t desired_access, File** out_file) {
+ 
+   // A read handle the startup preload thread opened ahead of the guest (read-only access only).
+   std::unique_ptr<rex::filesystem::FileHandle> file_handle;
+-  if (is_read_only() && !(desired_access & (FileAccess::kGenericWrite | FileAccess::kFileWriteData |
++  if (is_read_only() && !changed_ && !(desired_access & (FileAccess::kGenericWrite | FileAccess::kFileWriteData |
+                                             FileAccess::kFileAppendData | FileAccess::kGenericAll))) {
+     file_handle = startup_trace::TakePreopened(static_cast<HostPathDevice*>(device_), path());
+   }
+@@ -90,6 +91,9 @@ X_STATUS HostPathEntry::Open(uint32_t desired_access, File** out_file) {
+     // TODO(benvanik): pick correct response.
+     return X_STATUS_NO_SUCH_FILE;
+   }
++  if (patch_) {
++    file_handle = FilePatch::Wrap(patch_, std::move(file_handle));
++  }
+   *out_file = new HostPathFile(desired_access, this, std::move(file_handle));
+   return X_STATUS_SUCCESS;
+ }
+@@ -172,8 +176,8 @@ void HostPathEntry::update() {
+     return;
+   }
+   if (file_info.type == rex::filesystem::FileInfo::Type::kFile) {
+-    size_ = file_info.total_size;
+-    allocation_size_ = rex::round_up(file_info.total_size, device()->bytes_per_sector());
++    size_ = patch_ ? size_t(patch_->patched_size()) : file_info.total_size;
++    allocation_size_ = rex::round_up(size_, device()->bytes_per_sector());
+   }
+ }
+ 
+diff --git a/sdk/src/filesystem/devices/host_path_file.cpp b/sdk/src/filesystem/devices/host_path_file.cpp
+index 1799938..b096f4b 100644
+--- a/sdk/src/filesystem/devices/host_path_file.cpp
++++ b/sdk/src/filesystem/devices/host_path_file.cpp
+@@ -624,7 +624,7 @@ HostPathFile::HostPathFile(uint32_t file_access, HostPathEntry* entry,
+   }
+   // Startup trace / preload (startup_trace.cpp): same read-only condition, so saves and profiles
+   // are never recorded or served from the preload store.
+-  if (file_handle_ && entry && entry->is_read_only() && !wants_write) {
++  if (file_handle_ && entry && entry->is_read_only() && !entry->changed() && !wants_write) {
+     trace_tag_ = startup_trace::OnOpen(static_cast<HostPathDevice*>(entry->device()), entry->path());
+   }
+   if (file_handle_ && kb > 0 && entry && entry->is_read_only() && !wants_write) {
+diff --git a/sdk/src/filesystem/file_patch.cpp b/sdk/src/filesystem/file_patch.cpp
+new file mode 100644
+index 0000000..c27cb87
+--- /dev/null
++++ b/sdk/src/filesystem/file_patch.cpp
+@@ -0,0 +1,169 @@
++/**
++ * Changed parts of a read-only file: see file_patch.h.
++ */
++
++#include <rex/filesystem/file_patch.h>
++
++#include <algorithm>
++#include <cstring>
++#include <utility>
++
++namespace rex::filesystem {
++
++namespace {
++
++constexpr char kMagic[8] = {'R', 'X', 'P', 'A', 'T', 'C', 'H', '1'};
++constexpr size_t kHeader = 64, kRange = 24;
++constexpr uint32_t kMaxRanges = 1u << 20;
++
++uint64_t Fnv1a(const uint8_t* p, size_t n, uint64_t hash = 14695981039346656037ull) {
++  for (size_t i = 0; i < n; ++i) {
++    hash = (hash ^ p[i]) * 1099511628211ull;
++  }
++  return hash;
++}
++
++bool ReadAll(FileHandle& file, uint64_t offset, void* buffer, size_t length) {
++  size_t got = 0;
++  return file.Read(size_t(offset), buffer, length, &got) && got == length;
++}
++
++template <typename T>
++T Get(const uint8_t* p) {
++  T value;
++  std::memcpy(&value, p, sizeof(value));
++  return value;
++}
++
++}  // namespace
++
++std::shared_ptr<const FilePatch> FilePatch::Load(const std::filesystem::path& path, std::string* error) {
++  auto fail = [&](const char* why) {
++    *error = why;
++    return nullptr;
++  };
++  FileInfo info;
++  if (!GetInfo(path, &info) || info.type != FileInfo::Type::kFile) {
++    return fail("the patch can't be found");
++  }
++  const uint64_t size = info.total_size;
++  auto patch = std::make_shared<FilePatch>();
++  patch->file_ = FileHandle::OpenExisting(path, FileAccess::kGenericRead);
++  uint8_t header[kHeader];
++  if (!patch->file_ || !ReadAll(*patch->file_, 0, header, kHeader)) {
++    return fail("the patch can't be read or is cut short");
++  }
++  if (std::memcmp(header, kMagic, sizeof(kMagic)) != 0) {
++    return fail("not a patch this version knows");
++  }
++  const uint32_t count = Get<uint32_t>(header + 8);
++  if (!count || count > kMaxRanges || kHeader + uint64_t(count) * kRange > size) {
++    return fail("the patch's table is cut short");
++  }
++  std::vector<uint8_t> table(size_t(count) * kRange);
++  if (!ReadAll(*patch->file_, kHeader, table.data(), table.size())) {
++    return fail("the patch's table can't be read");
++  }
++  if (Fnv1a(table.data(), table.size(), Fnv1a(header, kHeader - 8)) != Get<uint64_t>(header + 56)) {
++    return fail("the patch's table is damaged");
++  }
++  patch->original_size_ = Get<uint64_t>(header + 16);
++  patch->patched_size_ = Get<uint64_t>(header + 24);
++  patch->check_offset_ = Get<uint64_t>(header + 32);
++  patch->check_length_ = Get<uint64_t>(header + 40);
++  patch->check_hash_ = Get<uint64_t>(header + 48);
++  if (patch->patched_size_ < patch->original_size_ || patch->check_length_ > patch->original_size_ ||
++      patch->check_offset_ > patch->original_size_ - patch->check_length_) {
++    return fail("the patch's sizes don't fit together");
++  }
++  uint64_t end = 0;                          // of the range before
++  uint64_t covered = patch->original_size_;  // up to here every byte comes from somewhere
++  patch->ranges_.reserve(count);
++  for (uint32_t i = 0; i < count; ++i) {
++    const uint8_t* p = table.data() + size_t(i) * kRange;
++    const Range r{Get<uint64_t>(p), Get<uint64_t>(p + 8), Get<uint64_t>(p + 16)};
++    if (r.offset < end || r.offset > covered || r.length > patch->patched_size_ ||
++        r.offset > patch->patched_size_ - r.length || r.length > size || r.data > size - r.length) {
++      return fail("the patch's ranges don't fit together");
++    }
++    end = r.offset + r.length;
++    covered = std::max(covered, end);
++    patch->ranges_.push_back(r);
++  }
++  if (covered != patch->patched_size_) {
++    return fail("the patch leaves a gap at the end");
++  }
++  return patch;
++}
++
++bool FilePatch::Matches(FileHandle& original, uint64_t size, std::string* error) const {
++  if (size != original_size_) {
++    *error = "made for a file of " + std::to_string(original_size_) + " bytes, this one has " + std::to_string(size);
++    return false;
++  }
++  std::vector<uint8_t> part(static_cast<size_t>(check_length_));
++  if (!ReadAll(original, check_offset_, part.data(), part.size())) {
++    *error = "the game's file can't be read";
++    return false;
++  }
++  if (Fnv1a(part.data(), part.size()) != check_hash_) {
++    *error = "made for another version of the game's file";
++    return false;
++  }
++  return true;
++}
++
++class PatchedFileHandle final : public FileHandle {
++ public:
++  PatchedFileHandle(std::shared_ptr<const FilePatch> patch, std::unique_ptr<FileHandle> original)
++      : FileHandle(original->path()), patch_(std::move(patch)), original_(std::move(original)) {}
++
++  bool Read(size_t offset, void* buffer, size_t length, size_t* out_bytes_read) override {
++    *out_bytes_read = 0;
++    if (offset >= patch_->patched_size_) {
++      return true;  // the end of the file, as pread says it
++    }
++    uint64_t end = offset + std::min<uint64_t>(length, patch_->patched_size_ - offset);
++    auto* out = static_cast<uint8_t*>(buffer);
++    const auto& ranges = patch_->ranges_;
++    const auto first = std::upper_bound(ranges.begin(), ranges.end(), uint64_t(offset),
++                                        [](uint64_t at, const FilePatch::Range& r) { return at < r.offset + r.length; });
++    const bool only_patch = first != ranges.end() && first->offset <= offset && end <= first->offset + first->length;
++    if (!only_patch && offset < patch_->original_size_) {
++      const size_t want = size_t(std::min(end, patch_->original_size_) - offset);
++      size_t got = 0;
++      if (!original_->Read(offset, buffer, want, &got)) {
++        return false;
++      }
++      if (got < want) {
++        end = offset + got;  // a short read stays one: the caller asks again from there
++      }
++    }
++    for (auto r = first; r != ranges.end() && r->offset < end; ++r) {
++      const uint64_t from = std::max<uint64_t>(r->offset, offset), to = std::min(r->offset + r->length, end);
++      if (from < to && !ReadAll(*patch_->file_, r->data + (from - r->offset), out + (from - offset), size_t(to - from))) {
++        return false;
++      }
++    }
++    *out_bytes_read = size_t(end - offset);
++    return true;
++  }
++
++  bool Write(size_t, const void*, size_t, size_t* out_bytes_written) override {
++    *out_bytes_written = 0;
++    return false;
++  }
++  bool SetLength(size_t) override { return false; }
++  void Flush() override {}
++
++ private:
++  std::shared_ptr<const FilePatch> patch_;
++  std::unique_ptr<FileHandle> original_;
++};
++
++std::unique_ptr<FileHandle> FilePatch::Wrap(std::shared_ptr<const FilePatch> patch,
++                                            std::unique_ptr<FileHandle> original) {
++  return std::make_unique<PatchedFileHandle>(std::move(patch), std::move(original));
++}
++
++}  // namespace rex::filesystem
 diff --git a/sdk/src/graphics/CMakeLists.txt b/sdk/src/graphics/CMakeLists.txt
 index ea4789c..3671f6d 100644
 --- a/sdk/src/graphics/CMakeLists.txt
@@ -8957,6 +9941,46 @@ index 8f5388d..2e6a84c 100644
      target_link_libraries(rexruntime PUBLIC SDL3::SDL3)
  endif()
  
+diff --git a/sdk/src/system/runtime.cpp b/sdk/src/system/runtime.cpp
+index f68a784..06d8857 100644
+--- a/sdk/src/system/runtime.cpp
++++ b/sdk/src/system/runtime.cpp
+@@ -35,6 +35,12 @@ REXCVAR_DEFINE_STRING(user_data_root, "", "Runtime", "Override user data path");
+ REXCVAR_DEFINE_STRING(update_data_root, "", "Runtime", "Override update data path");
+ REXCVAR_DEFINE_STRING(cache_root, "", "Runtime", "Override shader cache path");
+ REXCVAR_DEFINE_STRING(metadata_root, "", "Runtime", "Override metadata path");
++// mgr-ps4: changes to the game's files that leave the user's copy of the game as it is (HostPathDevice::ApplyOverlay and
++// ApplyPatches). Not with an asset pack.
++REXCVAR_DEFINE_STRING(vfs_overlay, "", "Runtime",
++                      "A folder laid out as the game's: its files are read in place of the game's (empty = none)");
++REXCVAR_DEFINE_STRING(vfs_patches, "", "Runtime",
++                      "A folder of <game file>.rxpatch files, which change parts of the game's files (empty = none)");
+ // The asset cache (filesystem/devices/pack_device.h, ported from Fruit Ninja NX): the game data folder as one pack
+ // file, <game_data_root>.nxpack + .nxidx next to it. On the Switch every file open on the SD card is costly and the
+ // pack turns thousands of them into one.
+@@ -347,12 +353,19 @@ bool Runtime::SetupVfs() {
+     }
+   }
+   if (!device) {
+-    device = std::make_unique<rex::filesystem::HostPathDevice>(mount_path, abs_game_root,
+-                                                               !REXCVAR_GET(allow_game_relative_writes));
+-    if (!device->Initialize()) {
++    auto folder = std::make_unique<rex::filesystem::HostPathDevice>(mount_path, abs_game_root,
++                                                                    !REXCVAR_GET(allow_game_relative_writes));
++    if (!folder->Initialize()) {
+       REXSYS_ERROR("Runtime::SetupVfs: Failed to initialize host path device");
+       return false;
+     }
++    if (const std::string overlay = REXCVAR_GET(vfs_overlay); !overlay.empty()) {
++      folder->ApplyOverlay(overlay);
++    }
++    if (const std::string patches = REXCVAR_GET(vfs_patches); !patches.empty()) {
++      folder->ApplyPatches(patches);
++    }
++    device = std::move(folder);
+   }
+   if (!file_system_->RegisterDevice(std::move(device))) {
+     REXSYS_ERROR("Runtime::SetupVfs: Failed to register host path device");
 diff --git a/sdk/src/system/wait_report.cpp b/sdk/src/system/wait_report.cpp
 new file mode 100644
 index 0000000..17f275a
@@ -9347,7 +10371,7 @@ index c5b4842..a40936b 100644
    // The vendored RenderDoc app API header doesn't expose a macOS path.
    // Keep RenderDoc optional and simply report "not connected" on this platform.
 diff --git a/sdk/src/ui/rex_app.cpp b/sdk/src/ui/rex_app.cpp
-index 68281e2..bbb7eec 100644
+index 68281e2..13cf8ab 100644
 --- a/sdk/src/ui/rex_app.cpp
 +++ b/sdk/src/ui/rex_app.cpp
 @@ -28,7 +28,10 @@
@@ -9367,7 +10391,7 @@ index 68281e2..bbb7eec 100644
      if (input_sys) {
        input_sys->SetActiveCallback([this]() {
 +#if REX_PLATFORM_PS4
-+        // The menus and the game share the DualShock 4, and an app's own windows count too (MGR's quick menu):
++        // The menus and the game share the DualShock 4, and an app's own windows count too:
 +        // while one has navigation focus, the buttons belong to it.
 +        return rex::ui::ps4::GameReceivesGamepad(imgui_drawer_->GetIO());
 +#else
