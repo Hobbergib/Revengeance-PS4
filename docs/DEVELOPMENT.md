@@ -198,10 +198,12 @@ here: the Xbox 360's `core0005.uid` has the PS3's size for the controller.
 32x32 tiles, bytes swapped in pairs, a D3D texture header with the new size and pitch. Pictures that look the same on
 both stay the Xbox 360's. The PS4's controller has no SELECT, and the controller pictures show the PS3's: over those, in
 the PS3's texture, it puts the pictures of `scripts/dumps/art/` as DXT5 blocks, but only where the PS3's blocks have the
-CRC-32 they were drawn for. `art/draw.py` draws them; nothing in them comes from the game. The new archives go
-uncompressed behind the end of `data000.cpk`, whose index points to them (181 of its 3163 files are stored that way on
-the disc). With the menu files of one pair of dumps, all 42 archives (three menus, seven languages) read back equal to
-the PS3's, byte for byte, but for those 35 places.
+CRC-32 they were drawn for. `art/draw.py` draws them; nothing in them comes from the game. Five icons that are a little
+off get a touch-up with their own pixels (`TOUCH_UPS`), checked the same way: the letter of the filled L and R sticks
+goes up a pixel, the two small triangles and the outlined square become even. The new archives go uncompressed behind
+the end of `data000.cpk`, whose index points to them (181 of its 3163 files are stored that way on the disc). With the
+menu files of one pair of dumps, all 42 archives (three menus, seven languages) read back equal to the PS3's, byte for
+byte, but for those pictures and touch-ups.
 
 The texture containers' layout comes from Kerilk's [noesis_bayonetta_pc](https://github.com/Kerilk/noesis_bayonetta_pc)
 (MIT) and [bayonetta_tools](https://github.com/Kerilk/bayonetta_tools) (BSD-2-Clause), the facts about icons and movies

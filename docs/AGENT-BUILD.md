@@ -60,8 +60,8 @@ python3 scripts/dumps/ps3_icons.py --xbox ~/mgr-build/game --ps3 "$PS3" --out ~/
 
 It should name 21 menus (`ui_core`, `ui_manual` and `ui_option`, each in seven languages), each with "the PS3's pictures
 and layouts", and write one file of about 15 MB, `~/mgr-build/patches/media/data000.cpk.rxpatch`. Report any menu that
-"stays as it is" with its reason, and any note about a picture of `art/`: those are this port's DualShock 4 and touch
-pad, new in `v00.14`. The next step puts the file into the package.
+"stays as it is" with its reason, and any note about a picture of `art/` or an icon: `v00.14` adds a DualShock 4 and
+a touch pad to the PS3's pictures and touches up five icons. The next step puts the file into the package.
 
 ### 4. Build both packages
 

@@ -210,15 +210,16 @@ def check_art():
         width, height, pixels = ps3_icons.read_png(open(os.path.join(ps3_icons.ART_FOLDER, name), "rb").read())
         blocks = ps3_icons.dxt5(width, height, pixels)
         assert width % 4 == height % 4 == 0 and len(blocks) == width * height, name
-        off = [0, 0]
+        off = [0, 0, 0]
         for at in range(0, len(blocks), 16):
             cell = compare_ui._block_pixels("DXT5", blocks[at:at + 16])
             x, y = at // 16 % (width // 4) * 4, at // 16 // (width // 4) * 4
             for i in range(16):
                 want = pixels[4 * ((y + i // 4) * width + x + i % 4):][:4]
                 off[0] = max(off[0], abs(cell[4 * i + 3] - want[3]))
+                off[2] += abs(cell[4 * i + 3] - want[3])
                 off[1] += sum(abs(cell[4 * i + k] - want[k] * want[3] // 255) for k in range(3))
-        assert off[0] <= 19 and off[1] / (width * height * 3) < 1, (name, off)
+        assert off[0] <= 25 and off[1] / (width * height * 3) < 1 and off[2] / (width * height) < .7, (name, off)
 
     # Two places of one texture get the picture, all around them stays the PS3's.
     old, new = painted("DXT5", 128, 256, ident=0x51), painted("DXT5", 512, 256, [(0, 0, 9, 9, (9, 9, 9))], ident=0x51)
@@ -248,6 +249,53 @@ def check_art():
             assert len(notes) == 1 and "own.png" in notes[0], notes
         finally:
             ps3_icons.ART, ps3_icons.ART_FOLDER = shipped
+
+
+def alphas(blocks, width):
+    """The rows of a picture's alphas."""
+    cells = [compare_ui._block_pixels("DXT5", blocks[at:at + 16])[3::4] for at in range(0, len(blocks), 16)]
+    return [b"".join(cell[4 * y:4 * y + 4] for cell in cells[at:at + width // 4])
+            for at in range(0, len(cells), width // 4) for y in range(4)]
+
+
+def check_touch_ups():
+    # A white icon of 26x31 pixels in the middle of a texture, soft and uneven everywhere.
+    soft = [bytes(random.choice((0, 0, 63, 189, 255, 255)) if x < 26 and y < 31 else 0 for x in range(28))
+            for y in range(32)]
+    icon = ps3_icons.dxt5(28, 32, b"".join(bytes((255, 255, 255, alpha)) for row in soft for alpha in row))
+    assert alphas(icon, 28) == soft  # soft pixels stay exactly as soft
+    old, new = painted("DXT5", 128, 256, ident=0x51), painted("DXT5", 512, 256, [(0, 0, 9, 9, (9, 9, 9))], ident=0x51)
+    blocks = bytearray(new.blocks)
+    for row in range(8):
+        at = ((60 // 4 + row) * 128 + 40 // 4) * 16
+        blocks[at:at + 112] = icon[112 * row:112 * row + 112]
+    new.blocks = bytes(blocks)
+    was, crc = [row[:26] for row in alphas(icon, 28)][:31], zlib.crc32(icon)
+    shipped = ps3_icons.TOUCH_UPS
+    for how, want in ((ps3_icons.left_on_right, [row[:13] + row[:13][::-1] for row in was]),
+                      (ps3_icons.letter_up, was[:3] + was[4:13] + [bytes(26)] + was[13:])):
+        try:
+            for known in (True, False):
+                notes, ps3_icons.TOUCH_UPS = [], {0x51: [(40, 60, 26, 31, crc if known else crc ^ 1, how)]}
+                got = ps3_icons.wtb_with_ps3(xbox_wtb([old]), ps3_wtb([new]), notes)
+                read = compare_ui.wtb_textures(got, "xbox")[0].data
+                if not known:  # another icon than the one with the flaw stays, and the tool says so
+                    assert read == new.blocks and len(notes) == 1 and "40, 60" in notes[0], notes
+                    continue
+                got = place(read, 40, 60, 28, 32)
+                off = [abs(a - b) for x, y in zip(alphas(got, 28), want) for a, b in zip(x, y)]
+                assert max(off) == 0 and not notes, (how, max(off))
+                assert all(not any(row[26:]) for row in alphas(got, 28)) and not any(alphas(got, 28)[31])
+                # Everything around it is the PS3's, and so is every block of it that didn't have to change.
+                rest = bytearray(read)
+                for row in range(8):
+                    at = ((60 // 4 + row) * 128 + 40 // 4) * 16
+                    rest[at:at + 112] = icon[112 * row:112 * row + 112]
+                assert rest == new.blocks
+                if how is ps3_icons.letter_up:
+                    assert got[4 * 112:] == icon[4 * 112:]
+        finally:
+            ps3_icons.TOUCH_UPS = shipped
 
 
 def dumps(t, languages=("", "_de"), ps3_languages=None, **more):
@@ -335,6 +383,7 @@ def main():
     check_dat()
     check_wtb()
     check_art()
+    check_touch_ups()
     for more in {}, {"TocCrc": 77}:
         with tempfile.TemporaryDirectory() as t:
             check_tool(t, **more)

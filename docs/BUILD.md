@@ -102,9 +102,10 @@ is from the game: keep it for your own console.
 python3 scripts/dumps/ps3_icons.py --xbox ~/mgr-build/game --ps3 "/path/to/your PS3 folder" --out ~/mgr-build/patches
 ```
 
-They are the PS3's own, unchanged, with the PS3's places on the screen. Only what the PS4's controller doesn't have is
-drawn for this port: a DualShock 4 in place of the PS3's controller, and the touch pad in place of SELECT. Without this
-step the package shows the Xbox 360's.
+They are the PS3's own, with the PS3's places on the screen. Five small icons get a touch-up of a pixel or less, such as
+a gap between the L and the stick below it. Only what the PS4's controller doesn't have is drawn for this port: a
+DualShock 4 in place of the PS3's controller, and the touch pad in place of SELECT. Without this step the package shows
+the Xbox 360's.
 
 **Movies** go to a folder of their own on the console, up to 18 GB of them. The port plays those it finds there and
 the game's own for the rest:

@@ -4,10 +4,10 @@
     python3 ps3_icons.py --xbox ~/mgr-build/game --ps3 "/path/to/your PS3 folder" --out ~/mgr-build/patches
 
 Give it the two EXTRACTED game folders (not .iso files). It reads them and changes nothing in them. In the --out folder
-it writes media/data000.cpk.rxpatch: the menus that show buttons, with the PS3's pictures and layouts, exactly as they
-are on the PS3's disc. Only what the PS4's controller doesn't have is this project's own (art/): a DualShock 4 in place
-of the PS3's controller, and the touch pad in place of SELECT. scripts/build-mgr.sh pkg puts that folder into the
-package.
+it writes media/data000.cpk.rxpatch: the menus that show buttons, with the PS3's pictures and layouts, as they are on the
+PS3's disc but for a touch-up of five icons. Only what the PS4's controller doesn't have is this project's own (art/):
+a DualShock 4 in place of the PS3's controller, and the touch pad in place of SELECT. scripts/build-mgr.sh pkg puts
+that folder into the package.
 
 The file is game art from your discs: use it for your own console, don't publish it, nor a package with it. It takes a
 minute or two and needs Python 3.8 or newer, nothing else.
@@ -37,6 +37,25 @@ ART = {0x0DCD0E51: [("controller.png", 0, 0, 0xCE4C652B)],
        0x57266787: [("controller-options.png", 0, 0, 0x3C356DCC)],
        0x79C096FA: [("touch-pad.png", 192, 204, 0xFCE5A328), ("touch-pad.png", 56, 256, 0xFCE5A328)]}
 ART_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "art")
+
+
+def left_on_right(rows):
+    """The left half also on the right, mirrored."""
+    return [row[:(len(row) + 1) // 2] + row[:len(row) // 2][::-1] for row in rows]
+
+
+def letter_up(rows):
+    """The letter above a stick, in rows 4 to 12, one row higher."""
+    return rows[:3] + rows[4:13] + [[bytes(4)] * len(rows[0])] + rows[13:]
+
+
+# Five of the PS3's 61 button icons are a little off. Their own pixels put that right: the icon's place and size, the
+# CRC-32 of its blocks, and what to do. The other icons stay as they are.
+TOUCH_UPS = {0x79C096FA: [(236, 204, 28, 29, 0x93C32475, left_on_right),  # the triangle's base is too far right
+                          (224, 416, 29, 30, 0x52CD5108, left_on_right),
+                          (256, 64, 28, 29, 0x0A3C2F9C, left_on_right),   # the square's sides differ
+                          (192, 240, 38, 30, 0x89AC10E5, letter_up),      # no gap between the letter and the stick
+                          (208, 0, 38, 30, 0x50FA679B, letter_up)]}
 
 
 class NotAsExpected(cpk_patch.PatchError):
@@ -87,22 +106,30 @@ def read_png(data):
     return width, height, bytes(pixels)
 
 
+def _soft(alphas):
+    """The alpha half of a DXT5 block: 8 steps from its highest to its lowest, or 0, 255 and 6 steps between the others,
+    whichever is closer."""
+    between = [a for a in alphas if 0 < a < 255] or [0]
+    tries = []
+    for p, q in ((max(alphas), min(alphas)), (min(between), max(between))):
+        steps = ([p, q] + [((7 - i) * p + i * q) // 7 for i in range(1, 7)] if p > q
+                 else [p, q] + [((5 - i) * p + i * q) // 5 for i in range(1, 5)] + [0, 255])
+        picks = [min(range(8), key=lambda i: abs(steps[i] - a)) for a in alphas]
+        tries.append((sum((steps[i] - a) ** 2 for i, a in zip(picks, alphas)),
+                      bytes((p, q)) + sum(pick << 3 * i for i, pick in enumerate(picks)).to_bytes(6, "little")))
+    return min(tries)[1]
+
+
 def dxt5(width, height, pixels):
     """RGBA pixels as DXT5 blocks in the PC's byte order. Clear pixels don't count for the colors."""
     out = bytearray()
     for y in range(0, height, 4):
         for x in range(0, width, 4):
             cell = [pixels[4 * (width * (y + i // 4) + x + i % 4):][:4] for i in range(16)]
-            alphas = [p[3] for p in cell]
-            high, low = max(alphas), min(alphas)
-            if not high:
+            seen = [p for p in cell if p[3]]
+            if not seen:
                 out += bytes(16)
                 continue
-            steps = 0
-            for i, alpha in enumerate(alphas):  # 0 is the high end, 1 the low one, 2 to 7 lie between
-                step = round(7 * (high - alpha) / (high - low)) if high > low else 0
-                steps |= {0: 0, 7: 1}.get(step, step + 1) << 3 * i
-            seen = [p for p in cell if p[3]]
             middle = [sum(p[k] * p[3] for p in seen) / sum(p[3] for p in seen) for k in range(3)]
             one = max(seen, key=lambda p: sum((p[k] - middle[k]) ** 2 for k in range(3)) * p[3])
             two = max(seen, key=lambda p: sum((p[k] - one[k]) ** 2 for k in range(3)) * p[3])
@@ -113,7 +140,7 @@ def dxt5(width, height, pixels):
             for i, p in enumerate(cell):
                 along = sum((p[k] - one[k]) * span[k] for k in range(3)) / length if length and p[3] else 0
                 picks |= (0, 2, 3, 1)[round(3 * min(max(along, 0), 1))] << 2 * i
-            out += bytes((high, low)) + steps.to_bytes(6, "little") + struct.pack("<HHI", *ends, picks)
+            out += _soft([p[3] for p in cell]) + struct.pack("<HHI", *ends, picks)
     return bytes(out)
 
 
@@ -124,20 +151,51 @@ def art(path):
     return width, height, dxt5(width, height, pixels)
 
 
+def touched_up(width, height, blocks, change):
+    """An icon's blocks after a change of its rows of pixels. Blocks that look the same stay the same."""
+    wide, cells = -(-width // 4), []
+    for at in range(0, len(blocks), 16):
+        cell = compare_ui._block_pixels("DXT5", blocks[at:at + 16])  # its colors are already multiplied by the alpha
+        cells.append([bytes(min(255, -(-c * 255 // max(1, p[3]))) for c in p[:3]) + p[3:]
+                      for p in (cell[i:i + 4] for i in range(0, 64, 4))])
+    old = [[cells[y // 4 * wide + x // 4][y % 4 * 4 + x % 4] for x in range(4 * wide)]
+           for y in range(len(cells) // wide * 4)]
+    new = [row + rest[width:] for row, rest in zip(change([row[:width] for row in old[:height]]), old)] + old[height:]
+    out = bytearray(blocks)
+    for i in range(len(cells)):
+        x, y = i % wide * 4, i // wide * 4
+        if any(new[y + k][x:x + 4] != old[y + k][x:x + 4] for k in range(4)):
+            out[16 * i:16 * i + 16] = dxt5(4, 4, b"".join(b"".join(new[y + k][x:x + 4]) for k in range(4)))
+    return bytes(out)
+
+
+def _change(texture, x, y, width, height, crc, change):
+    """Changes the blocks of a place, if they are the ones with this CRC-32. change: makes the new blocks of the old."""
+    if texture.problem or texture.kind != "DXT5" or x + width > texture.width or y + height > texture.height:
+        return False
+    line = -(-width // 4) * 16
+    rows = [((y // 4 + row) * texture.wide + x // 4) * 16 for row in range(-(-height // 4))]
+    old = b"".join(texture.data[at:at + line] for at in rows)
+    if zlib.crc32(old) != crc:
+        return False
+    data, new = bytearray(texture.data), change(old)
+    for row, at in enumerate(rows):
+        data[at:at + line] = new[line * row:line * (row + 1)]
+    texture.data = bytes(data)
+    return True
+
+
 def draw_art(texture):
-    """Puts this project's pictures into a texture of the PS3. Returns a note for each one that doesn't belong there."""
+    """Puts this project's pictures and touch-ups into a texture of the PS3. Returns a note for each one that doesn't
+    belong there."""
     notes = []
+    for x, y, width, height, crc, how in TOUCH_UPS.get(texture.ident, ()):
+        if not _change(texture, x, y, width, height, crc, lambda old: touched_up(width, height, old, how)):
+            notes.append(f"the icon at {x}, {y} is not the one with the flaw and stays as it is")
     for name, x, y, crc in ART.get(texture.ident, ()):
         width, height, blocks = art(os.path.join(ART_FOLDER, name))
-        rows = [((y // 4 + row) * texture.wide + x // 4) * 16 for row in range(height // 4)]
-        if (texture.problem or texture.kind != "DXT5" or x + width > texture.width or y + height > texture.height
-                or zlib.crc32(b"".join(texture.data[at:at + 4 * width] for at in rows)) != crc):
+        if not _change(texture, x, y, width, height, crc, lambda old: blocks):
             notes.append(f"art/{name} is not for this disc's picture, which stays the PS3's")
-            continue
-        data = bytearray(texture.data)
-        for row, at in enumerate(rows):
-            data[at:at + 4 * width] = blocks[4 * width * row:4 * width * (row + 1)]
-        texture.data = bytes(data)
     return notes
 
 
