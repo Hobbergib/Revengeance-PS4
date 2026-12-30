@@ -17,7 +17,8 @@ The steps, one or more in a line with ; between them:
   picture NAME                       fails if it is all one colour
   wait "TEXT" SECONDS                until the log says so, from where the last one found its text
   until "TEXT" SECONDS STEP          the same, and does the step about once a second
-  play SECONDS                       runs, jumps and attacks at random; fails if the picture stands still
+  play SECONDS                       runs, jumps and attacks at random, and goes on after MISSION FAILED; fails if the
+                                     picture stands still
 """
 import argparse
 import os
@@ -128,11 +129,24 @@ def until(text, seconds, *step):
     return repeat
 
 
+def presses():
+    """What play does: (buttons, left stick, right stick, seconds) without an end, the same each time
+
+    MISSION FAILED needs a cross without the stick to go on: up hides the cross, and down goes to Quit."""
+    chance = random.Random(1)
+    buttons = ["", "r1", "r1", "square", "square", "triangle", "cross", "l1"]
+    while True:
+        chance.shuffle(buttons)
+        for button in buttons:
+            left = (0, 0) if button == "cross" else (chance.uniform(-1, 1), chance.uniform(0, 1))
+            yield button, left, (chance.uniform(-0.5, 0.5), 0), chance.uniform(0.1, 0.6)
+
+
 def play(seconds):
     seconds = float(seconds)
 
     def step(game):
-        chance = random.Random(1)  # the same each time
+        player = presses()
         now = time.monotonic()
         end, next_look, changed, last = now + seconds, now, now, None
         while (now := time.monotonic()) < end:
@@ -144,9 +158,8 @@ def play(seconds):
                 elif now - changed >= STILL:
                     raise Failure(f"the picture stands still for {now - changed:.0f} seconds")
                 next_look = now + STILL / 2
-            buttons = chance.choice(["", "r1", "r1", "square", "square", "triangle", "cross", "l1"])
-            hold(pad(buttons, (chance.uniform(-1, 1), chance.uniform(-0.3, 1)), (chance.uniform(-0.5, 0.5), 0)),
-                 chance.uniform(0.1, 0.6))(game)
+            *what, how_long = next(player)
+            hold(pad(*what), how_long)(game)
     return step
 
 

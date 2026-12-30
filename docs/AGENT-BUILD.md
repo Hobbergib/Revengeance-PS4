@@ -142,10 +142,10 @@ python3 scripts/playtest.py
 It ends with PASSED or FAILED and the reasons. Look at the pictures in `~/mgr-build/pc-test/pictures` too: PlayStation
 buttons, nothing missing or in wrong colours. Copy `report.txt` from there to `~/mgr-work`: the next test starts anew.
 
-The steps in `scripts/playtest.txt` were written without the game, so the first time a menu may need other buttons. Then
-go step by step (`start`, `do "press cross; picture menu"`, `stop`; the top of `playtest.py` explains them), look at each
-picture, correct the file, and put the corrected steps in the report. If it fails for any other reason, report that and
-don't change the test.
+PASSED doesn't mean that the right menu was open: only the pictures show that. If the steps in `scripts/playtest.txt`
+don't fit (another save, another list), go step by step (`start`, `do "press cross; picture menu"`, `stop`; the top of
+`playtest.py` explains them), correct the file, and put the corrected steps in the report. Compare speeds only between
+tests with the same save. If it fails for any other reason, report that and don't change the test.
 
 **Then the owner plays.**
 
@@ -187,7 +187,7 @@ mode: 0 WRONG`.
 
 ### 7. Report to the owner
 
-Write `~/mgr-work/report6.md` and show it to the owner as text they can copy, at most 60 lines:
+Write `~/mgr-work/report7.md` and show it to the owner as text they can copy, at most 60 lines:
 
 - the PC: Linux version, CPU threads, RAM, free disk space;
 - what worked, what didn't, and every change you made to the scripts;
@@ -279,6 +279,6 @@ To go back, delete `/data/MGR/overlay` on the PS4: the Xbox 360's movies are sti
 
 ### Report
 
-Add to `report6.md`: the answers of A and C, the four rounds of B as a table, and from the newest log the `[patch]`,
+Add to `report7.md`: the answers of A and C, the four rounds of B as a table, and from the newest log the `[patch]`,
 `[overlay]`, `[movie]`, `[clock]` and error lines. If something doesn't start, get `/data/MGR/boot-trace.log` and
 `/data/MGR/crash.log` too.

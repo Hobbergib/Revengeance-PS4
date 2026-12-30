@@ -1,13 +1,18 @@
-# What scripts/playtest.py plays: load the last save, fight, codec, pause menu. Its first lines explain the steps.
+# What scripts/playtest.py plays: load the last save, codec, pause menu, fight. Its first lines explain the steps.
 wait "Title_Alpha_s" 60                 # the title screen's movie
 pause 3; picture title
-press options; pause 3; picture menu
-until "GameData_0" 60 press cross       # Continue
-pause 30; picture loaded
-play 60
-press touchpad; pause 3; picture codec
+press options; pause 3; picture start   # skips the title's intro
+press options; wait "GameData_0" 30     # the list of saves
+pause 3; picture saves
+press cross; pause 3; picture notice    # the notice about auto-save
+press cross; pause 3; picture menu
+press cross                             # Continue
+wait "Title_Alpha_s.usm: reads ended" 60
+pause 20; picture loaded
+press touchpad; pause 3; picture codec  # before the fight: Raiden may die there, and then no menu opens
 press circle; pause 2
 press options; pause 2; picture pause-menu
 press options; pause 1
+play 60
 play 60
 picture end

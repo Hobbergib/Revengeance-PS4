@@ -9,7 +9,10 @@ import sys
 import tempfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 from pathlib import Path
+
+import playtest
 
 HERE = Path(__file__).resolve().parent
 
@@ -178,15 +181,27 @@ def without_a_build():
     assert code == 2 and "build-mgr.sh pc" in said and "Traceback" not in said, said
 
 
+def play_goes_on_after_a_death():
+    """MISSION FAILED as the game reads it: up goes to Continue and down to Quit, and then it doesn't look at cross"""
+    quits, waited, longest = False, 0, 0
+    for buttons, (_, y), _, seconds in islice(playtest.presses(), 5000):
+        waited += seconds + 0.1
+        if abs(y) > 0.2:
+            quits = y < 0
+        elif "cross" in buttons:
+            assert not quits, "it quits the game"
+            waited, longest = 0, max(longest, waited)
+    assert max(longest, waited) < 10, f"{max(longest, waited):.0f} seconds without going on"
+
+
 def the_route_in_the_repository():
-    sys.path.insert(0, str(HERE))
-    import playtest
     assert playtest.read_steps((HERE / "playtest.txt").read_text())
 
 
 if __name__ == "__main__":
     tests = [a_good_run, own_saves_are_never_touched, broken_games_are_found, a_line_that_never_comes,
-             mistakes_in_the_route, step_by_step, without_a_build, the_route_in_the_repository]
+             mistakes_in_the_route, step_by_step, without_a_build, play_goes_on_after_a_death,
+             the_route_in_the_repository]
     failed = 0
     with ThreadPoolExecutor() as pool:
         for test, job in [(t, pool.submit(t)) for t in tests]:
