@@ -68,6 +68,12 @@ game_jobs() {
     if [ "$JOBS" -gt "$(nproc)" ]; then JOBS=$(nproc); fi
 }
 
+# The game's C++ calls a function directly if no hook existed when it was made, and then passes a newer one by without a
+# word. These go back through their hooks: mgr_skip_logos.
+new_hooks() {
+    python3 -I "$SRC/tools/restore_hook_calls.py" 82BC9920
+}
+
 case "${1:-sdk}" in
 sdk)
     B="$MGR/build-sdk"
@@ -168,6 +174,7 @@ app)
     [ -f "$CACHE" ] || { echo "run '$0 shaders' first" >&2; exit 1; }
     B="$APP_BUILD"
     game_jobs
+    new_hooks
     echo "== configure (LTO $LTO)"
     ps4_cmake -S "$SRC/app" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PROJECT_sa2_INCLUDE="$PS4_KIT/ps4-kit.cmake" -DPS4_KIT_NETFS=OFF \
@@ -190,6 +197,7 @@ pc)
     [ -f "$CACHE" ] || { echo "run '$0 shaders' first" >&2; exit 1; }
     B="$MGR/build-pc"
     game_jobs
+    new_hooks
     echo "== configure"
     cmake -S "$SRC/app" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21 \

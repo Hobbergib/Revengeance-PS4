@@ -1,5 +1,5 @@
 diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
-index f7c3be9..ee8d806 100644
+index f7c3be9..0c02ce2 100644
 --- a/app/CMakeLists.txt
 +++ b/app/CMakeLists.txt
 @@ -20,7 +20,15 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/rexglue.cmake")
@@ -19,7 +19,15 @@ index f7c3be9..ee8d806 100644
  if(REXGLUE_PLATFORM_SWITCH AND NOT MGR_RENUT_RENDERER)
      message(FATAL_ERROR "This Switch product requires MGR_RENUT_RENDERER=ON")
  endif()
-@@ -56,7 +64,7 @@ else()
+@@ -40,6 +48,7 @@ set(MGR_SOURCES
+     mgr_src/mgr_main.cpp
+     # Guest functions the code generator missed, registered at startup (the Sundowner crash, 2026-10-23).
+     mgr_src/mgr_missing_functions.cpp
++    mgr_src/mgr_skip_logos.cpp
+     # Stage 4, milestone 2: the shader container dump (--mgr_dump_shaders=true) on CreateVertexShader / CreatePixelShader.
+     mgr_src/mgr_shader_dump.cpp
+ )
+@@ -56,7 +65,7 @@ else()
  endif()
  
  # Stage 1 draws with ReXGlue's Xenos GPU emulation.
@@ -28,7 +36,7 @@ index f7c3be9..ee8d806 100644
      # The native renderer owns Vulkan on Horizon; the emulated GPU is only a PC reference.
      rexglue_setup_target(sa2)
  else()
-@@ -179,6 +187,16 @@ if(MGR_RENUT_RENDERER)
+@@ -179,6 +188,16 @@ if(MGR_RENUT_RENDERER)
              src/cpu/sa2_enhancements.cpp
              src/cpu/sa2_codegen_checks.cpp
              src/cpu/sa2_forms_selfcheck.cpp)
@@ -45,7 +53,7 @@ index f7c3be9..ee8d806 100644
      endif()
      target_include_directories(sa2 PRIVATE src src/me src/me/native "${REXSDK_DIR}/src/core")
      include(cmake/mgr_renut_gpu.cmake)
-@@ -221,6 +239,40 @@ if(REXGLUE_PLATFORM_SWITCH)
+@@ -221,6 +240,40 @@ if(REXGLUE_PLATFORM_SWITCH)
          ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon_mgr.jpg")
  endif()
  
@@ -87,7 +95,7 @@ index f7c3be9..ee8d806 100644
      target_compile_options(sa2 PRIVATE -ffp-contract=off -fno-strict-aliasing)
  endif()
 diff --git a/app/mgr_src/mgr_main.cpp b/app/mgr_src/mgr_main.cpp
-index c742579..2018a78 100644
+index c742579..ff14474 100644
 --- a/app/mgr_src/mgr_main.cpp
 +++ b/app/mgr_src/mgr_main.cpp
 @@ -37,6 +37,10 @@ REXCVAR_DEFINE_BOOL(mgr_shared_input, true, "MGR input",
@@ -101,7 +109,7 @@ index c742579..2018a78 100644
  #if defined(MGR_RENUT_RENDERER)
  #include "renut_engine/gpu/banjo_renut_select.h"
  #include "renut_engine/gpu/overlay/app_integration.h"
-@@ -179,6 +183,32 @@ class MgrApp : public rex::ReXApp {
+@@ -179,6 +183,35 @@ class MgrApp : public rex::ReXApp {
      return std::unique_ptr<MgrApp>(new MgrApp(ctx, "mgr", PPCImageConfig));
    }
  
@@ -120,6 +128,9 @@ index c742579..2018a78 100644
 +# At 720 the picture is only stretched to the TV's 1080p. AMD FSR 1 instead: sharper, but it takes GPU time.
 +#renut_fsr = true
 +
++# Straight to the title screen, without the companies' logos at the start.
++#mgr_skip_logos = true
++
 +# If parts of the picture are missing or striped, or the screen stays black, take the # away here: the GPU then draws
 +# with half of its render backends, as in older versions.
 +#mgr_gpu_all_backends = false
@@ -134,7 +145,7 @@ index c742579..2018a78 100644
    std::string_view BuiltInConfig() const override {
  #if defined(MGR_RENUT_RENDERER)
      return "sa2_renderer = \"renut\"\n"
-@@ -192,7 +222,15 @@ class MgrApp : public rex::ReXApp {
+@@ -192,7 +225,15 @@ class MgrApp : public rex::ReXApp {
  #endif
             "input_xbox_layout = true\nmgr_shared_input = true\n"
             "sa2_renut_msaa = 0\nswitch_profile_report = false\nswitch_profile_stacks = false\n"
@@ -150,7 +161,7 @@ index c742579..2018a78 100644
  #elif REX_PLATFORM_SWITCH
      // Performance baseline; explicit mgr.toml values still override these.
      return "sa2_renderer_native = true\ninput_xbox_layout = true\n"
-@@ -212,7 +250,7 @@ class MgrApp : public rex::ReXApp {
+@@ -212,7 +253,7 @@ class MgrApp : public rex::ReXApp {
      REXLOG_INFO("[mgr-deko] MGR reNut D3D renderer; upstream SA2 adf3a4eee524; built {} {}",
                  __DATE__, __TIME__);
  #endif
@@ -159,7 +170,7 @@ index c742579..2018a78 100644
      if (!rex::cvar::HasNonDefaultValue("gpu_plugin")) {
        rex::cvar::SetFlagByName("gpu_plugin", "xenos");
      }
-@@ -359,6 +397,13 @@ class MgrApp : public rex::ReXApp {
+@@ -359,6 +400,13 @@ class MgrApp : public rex::ReXApp {
    }
  #endif
  
@@ -173,7 +184,7 @@ index c742579..2018a78 100644
    void OnPostLaunchModule(rex::system::XThread* thread) override {
      if (thread && banjo::renut_gpu::Active()) {
        // MGR indexes its five-way job scheduler by the guest PCR's logical CPU.
-@@ -497,6 +542,10 @@ class MgrApp : public rex::ReXApp {
+@@ -497,6 +545,10 @@ class MgrApp : public rex::ReXApp {
    std::atomic<bool> prewarm_stop_{false};
    bool closing_ = false;
  #endif
@@ -337,6 +348,42 @@ index 0000000..4d1bcf3
 +std::unique_ptr<rex::ui::ImGuiDialog> CreateDevOverlay(rex::ui::ImGuiDrawer* drawer);
 +
 +}  // namespace mgr::ps4
+diff --git a/app/mgr_src/mgr_skip_logos.cpp b/app/mgr_src/mgr_skip_logos.cpp
+new file mode 100644
+index 0000000..24c2e58
+--- /dev/null
++++ b/app/mgr_src/mgr_skip_logos.cpp
+@@ -0,0 +1,30 @@
++// mgr_skip_logos: from the start to the title screen without the companies' logos.
++//
++// The startup loop (sub_82BCCC70) calls the logos' update (sub_82BC9920, r3 = the logos) once a frame, which waits for
++// each picture, fades it and counts. The word at +380 is 1 after the last one; the loop reads it next, and goes on when
++// the logos and the loading are both done. Not calling the update and setting the word leaves only the loading.
++
++#include <cstdint>
++#include <cstring>
++
++#include <rex/cvar.h>
++#include <rex/hook.h>
++#include <rex/logging.h>
++#include <rex/memory/utils.h>
++#include <rex/ppc.h>
++
++REXCVAR_DEFINE_BOOL(mgr_skip_logos, false, "MGR", "Go to the title screen without the companies' logos at the start")
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++
++REX_EXTERN(__imp__sub_82BC9920);
++REX_HOOK_RAW(sub_82BC9920) {
++  if (!REXCVAR_GET(mgr_skip_logos)) {
++    __imp__sub_82BC9920(ctx, base);
++    return;
++  }
++  static bool logged = false;
++  if (!logged) REXLOG_INFO("[mgr] the logos at the start are skipped");
++  logged = true;
++  const uint32_t done_at = ctx.r3.u32 + 380, done = __builtin_bswap32(1);
++  std::memcpy(base + done_at + rex::memory::detail::PhysicalHostOffset(done_at), &done, sizeof done);
++}
 diff --git a/app/src/cpu/sa2_gpu_wait.cpp b/app/src/cpu/sa2_gpu_wait.cpp
 index 61cffcc..c48bc3d 100644
 --- a/app/src/cpu/sa2_gpu_wait.cpp
@@ -6927,6 +6974,65 @@ index 0000000..2f91f66
 +  }
 +  std::printf("%d of %zu failed\n", failed, 2 * std::size(kTests));
 +  return failed != 0;
++}
+diff --git a/app/tests/test_mgr_skip_logos.cpp b/app/tests/test_mgr_skip_logos.cpp
+new file mode 100644
+index 0000000..d7fe9a5
+--- /dev/null
++++ b/app/tests/test_mgr_skip_logos.cpp
+@@ -0,0 +1,53 @@
++// mgr_skip_logos (mgr_src/mgr_skip_logos.cpp) with a made-up start of the game: the loop shows the logos while it loads
++// and goes on when both are done. After Revengeance PS4's scripts/build-mgr.sh pc, whose library it uses:
++// T=sdk/thirdparty B=~/mgr-build/build-pc; clang++ -std=c++23 -march=x86-64-v2 -DSPDLOG_COMPILED_LIB -DSPDLOG_FMT_EXTERNAL
++//   -Isdk/include -I$T/fmt/include -I$T/spdlog/include -I$T/tomlplusplus/include -I$T/simde -I$T/cli11/include
++//   app/tests/test_mgr_skip_logos.cpp -L$B -lrexruntime -lspdlog -lfmt -Wl,-rpath,$B -o logos && ./logos
++#include "../mgr_src/mgr_skip_logos.cpp"
++
++#include <cstdio>
++#include <vector>
++
++namespace {
++constexpr uint32_t kLogos = 0x1000, kDone = kLogos + 380;
++constexpr int kLogoFrames = 1400, kLoadFrames = 190;
++int g_shown;  // frames of the game's own logo code
++int g_failed;
++
++void Check(bool ok, const char* what) {
++  printf("%s %s\n", ok ? "ok  " : "FAIL", what);
++  g_failed += !ok;
++}
++
++// The frames until the title. memory: all zero but the logos' flag afterwards, if nothing else was written.
++int Start(std::vector<uint8_t>& memory) {
++  PPCContext ctx{};
++  g_shown = 0;
++  memory.assign(0x2000, 0);
++  for (int frame = 1;; ++frame) {
++    ctx.r3.u64 = kLogos;
++    sub_82BC9920(ctx, memory.data());
++    if (memory[kDone + 3] && frame >= kLoadFrames) return frame;
++    if (frame > 5000) return -1;
++  }
++}
++
++bool OnlyTheFlag(const std::vector<uint8_t>& memory) {
++  for (uint32_t at = 0; at < memory.size(); ++at)
++    if (memory[at] != (at == kDone + 3)) return false;  // 1, big-endian
++  return true;
++}
++}  // namespace
++
++REX_EXTERN(__imp__sub_82BC9920) {
++  if (++g_shown == kLogoFrames) base[ctx.r3.u32 + 380 + 3] = 1;
++}
++
++int main() {
++  std::vector<uint8_t> memory;
++  Check(Start(memory) == kLogoFrames && g_shown == kLogoFrames, "as it comes, the logos are shown to their end");
++  Check(rex::cvar::SetFlagByName("mgr_skip_logos", "true"), "mgr_skip_logos is a setting");
++  Check(Start(memory) == kLoadFrames && g_shown == 0, "with it, the title comes when the loading is done");
++  Check(OnlyTheFlag(memory), "and only the logos' flag is written");
++  return g_failed != 0;
 +}
 diff --git a/app/thirdparty/plume/plume_render_interface_types.h b/app/thirdparty/plume/plume_render_interface_types.h
 index aaa2e10..ce5567a 100644

@@ -71,6 +71,7 @@ assembly, fault decoding, NEON) is carried over.
 | `sdk/cmake/rexglue_ps4.cmake` | the runtime linked whole-archive, the PS4 system libraries (ScePad, SceUserService, SceAudioOut) |
 | `sdk/src/system/wait_report.cpp` | the `[waits]` and `[clock]` report (below) |
 | `app/mgr_src/mgr_ps4.cpp`, `mgr_ps4_dev.{h,cpp}` | the data folder; the developers' frame counter and profile button, which don't exist unless `mgr.toml` asks for them. The port has no menu. `app/tests/run_mgr_ps4_pad_test.sh` runs the real pad driver and this on the PC with a simulated pad |
+| `app/mgr_src/mgr_skip_logos.cpp` | `mgr_skip_logos`: tells the startup loop (`82BCCC70`) that the six logos are over, so only the loading is left. `82BC9040` loads them, `82BC9920` shows them. On the PC the title's movie opened after 3.2 s, not 26.4. On every platform. Test: `app/tests/test_mgr_skip_logos.cpp` |
 
 Link details: zstd's trace hooks are off (`ZSTD_TRACE=0`: create-fself refuses weak undefined symbols, so they would
 become imports), `--undefined=getaddrinfo` (the kit's DNS wrap without netfs), and the export caller is a `__thread`
@@ -118,6 +119,8 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
 - `tools/ps4_unfused_fma.py` rewrites the generated `std::fma` calls (11,909) as `REX_FMA`, a multiply and an add: the
   Jaguar has no FMA unit, and libm's software `fma` was a third of the audio thread in the first profile. A result
   can differ from the fused one in its last bit; Xenia does the same on CPUs without FMA.
+- A hook on a game function that had none when the C++ was made is passed by: the calls are direct. `new_hooks` in
+  `scripts/build-mgr.sh` turns them back, by address; a new `codegen` finds the hooks itself.
 - The host generator embeds `sdk/resources/templates` when it is built: after a template change, run
   `scripts/build-mgr.sh host` before the codegen.
 - LTO (`MGR_LTO=1` for `build-mgr.sh app` and `pkg`; CMake's `MGR_PS4_LTO`) optimizes the game's code, the port's and
@@ -265,7 +268,7 @@ v00.01 to v00.09 are [MGR-PS4](https://github.com/iHaiDeeZ/MGR-PS4)'s. Revengean
 | v00.07 | The rebuilt generator, the PS4's bare macro forms, the unfused multiply-adds: heavy play 47-49 fps at 1080p (game thread 16-21 ms a frame, against 33-35 in v00.05), up to 60 elsewhere |
 | v00.08 | The `[waits]` report, the `[movie]` line on scatter reads, the PC's census counters off (an atomic add per kernel call on one shared counter) |
 | v00.09 | The clock on the TSC: the game ran too fast and the story movies stalled (below) |
-| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. The PS3's button pictures and movies, with a DualShock 4 and a touch pad icon drawn for this port, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Deleting a save works. Tried on the PC only, with the real game; those two patches aren't used there |
+| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. The PS3's button pictures and movies, with a DualShock 4 and a touch pad icon drawn for this port, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Deleting a save works. The company logos can be skipped (`mgr_skip_logos`). Tried on the PC only, with the real game; those two patches aren't used there |
 
 ### The clock (v00.09)
 
@@ -307,8 +310,9 @@ resolution), change one thing, measure again. In this order:
 4. **PS4 Pro:** nothing uses its extra speed yet. Needs someone with a Pro to try it.
 5. **Stops of 0.2 to 0.35 s where a new area loads**, for example at the door after the first fight in chapter 1 (224 ms
    on the PC). The cause isn't known. The time is on the game's thread, 30 to 55 MB are read around it, and no save is
-   near. mgr-ps5 logged stops of 280 to 360 ms too, at least one from replacing the save's file on a slow drive. A CPU
-   profile of such a moment on the PC would show whether the game's thread works or waits there.
+   near. Loading a save from the title gives it too (268 ms). mgr-ps5 logged stops of 280 to 360 ms too, at least one
+   from replacing the save's file on a slow drive. `perf` on the PC (`cycles:u` with `--switch-events` needs no admin
+   rights) would show whether the game's thread works or waits there.
 
 Once the port is tested and stable: **a builder with a window**, for Windows and Linux. You pick your game files, tick the
 optional parts (the PS3's buttons and movies) and get the package. It would run the same scripts; the build needs Ubuntu

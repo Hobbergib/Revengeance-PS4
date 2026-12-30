@@ -39,6 +39,7 @@ You don't need any. They are in `/data/MGR/mgr.toml`, written on the first start
 | Setting | Default | What it does |
 |---|---|---|
 | `sa2_render_height_handheld`, `sa2_render_height_docked` | 720 | The resolution, always the same one. Set both |
+| `mgr_skip_logos` | false | Skips the company logos at the start |
 | `mgr_check_ahead` | true | Uses spare CPU cores to draw faster. If models flicker, try false |
 | `mgr_gpu_all_backends` | true | Uses the whole GPU to draw. If parts of the picture are missing, try false |
 | `mgr_frame_counter` | 0 | 1 shows the frame rate, 2 also the times |
