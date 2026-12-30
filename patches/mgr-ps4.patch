@@ -1,5 +1,5 @@
 diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
-index f7c3be9..0c02ce2 100644
+index f7c3be9..209b496 100644
 --- a/app/CMakeLists.txt
 +++ b/app/CMakeLists.txt
 @@ -20,7 +20,15 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/rexglue.cmake")
@@ -36,7 +36,7 @@ index f7c3be9..0c02ce2 100644
      # The native renderer owns Vulkan on Horizon; the emulated GPU is only a PC reference.
      rexglue_setup_target(sa2)
  else()
-@@ -179,6 +188,16 @@ if(MGR_RENUT_RENDERER)
+@@ -179,9 +188,24 @@ if(MGR_RENUT_RENDERER)
              src/cpu/sa2_enhancements.cpp
              src/cpu/sa2_codegen_checks.cpp
              src/cpu/sa2_forms_selfcheck.cpp)
@@ -53,7 +53,15 @@ index f7c3be9..0c02ce2 100644
      endif()
      target_include_directories(sa2 PRIVATE src src/me src/me/native "${REXSDK_DIR}/src/core")
      include(cmake/mgr_renut_gpu.cmake)
-@@ -221,6 +240,40 @@ if(REXGLUE_PLATFORM_SWITCH)
++    # mgr-ps4: the test controller, on a Linux PC only.
++    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT REXGLUE_PLATFORM_SWITCH AND NOT REXGLUE_PLATFORM_PS4)
++        target_sources(sa2 PRIVATE mgr_src/mgr_test_pad.cpp)
++        set_property(SOURCE mgr_src/mgr_main.cpp APPEND PROPERTY COMPILE_DEFINITIONS MGR_TEST_PAD=1)
++    endif()
+ endif()
+ 
+ if(REXGLUE_PLATFORM_SWITCH)
+@@ -221,6 +245,40 @@ if(REXGLUE_PLATFORM_SWITCH)
          ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon_mgr.jpg")
  endif()
  
@@ -95,10 +103,20 @@ index f7c3be9..0c02ce2 100644
      target_compile_options(sa2 PRIVATE -ffp-contract=off -fno-strict-aliasing)
  endif()
 diff --git a/app/mgr_src/mgr_main.cpp b/app/mgr_src/mgr_main.cpp
-index c742579..ff14474 100644
+index c742579..56cfe99 100644
 --- a/app/mgr_src/mgr_main.cpp
 +++ b/app/mgr_src/mgr_main.cpp
-@@ -37,6 +37,10 @@ REXCVAR_DEFINE_BOOL(mgr_shared_input, true, "MGR input",
+@@ -24,6 +24,9 @@
+ #include <rex/runtime.h>
+ #include <rex/ui/keybinds.h>
+ #include <rex/input/input_system.h>
++#if MGR_TEST_PAD
++#include "mgr_test_pad.h"
++#endif
+ #include <rex/system/xthread.h>
+ 
+ #include "mgr_missing_functions.h"
+@@ -37,6 +40,10 @@ REXCVAR_DEFINE_BOOL(mgr_shared_input, true, "MGR input",
                      "Route all controllers to player 1 for MGR's single signed-in profile")
      .lifecycle(rex::cvar::Lifecycle::kInitOnly);
  
@@ -109,7 +127,7 @@ index c742579..ff14474 100644
  #if defined(MGR_RENUT_RENDERER)
  #include "renut_engine/gpu/banjo_renut_select.h"
  #include "renut_engine/gpu/overlay/app_integration.h"
-@@ -179,6 +183,35 @@ class MgrApp : public rex::ReXApp {
+@@ -179,6 +186,35 @@ class MgrApp : public rex::ReXApp {
      return std::unique_ptr<MgrApp>(new MgrApp(ctx, "mgr", PPCImageConfig));
    }
  
@@ -145,7 +163,7 @@ index c742579..ff14474 100644
    std::string_view BuiltInConfig() const override {
  #if defined(MGR_RENUT_RENDERER)
      return "sa2_renderer = \"renut\"\n"
-@@ -192,7 +225,15 @@ class MgrApp : public rex::ReXApp {
+@@ -192,7 +228,15 @@ class MgrApp : public rex::ReXApp {
  #endif
             "input_xbox_layout = true\nmgr_shared_input = true\n"
             "sa2_renut_msaa = 0\nswitch_profile_report = false\nswitch_profile_stacks = false\n"
@@ -161,7 +179,7 @@ index c742579..ff14474 100644
  #elif REX_PLATFORM_SWITCH
      // Performance baseline; explicit mgr.toml values still override these.
      return "sa2_renderer_native = true\ninput_xbox_layout = true\n"
-@@ -212,7 +253,7 @@ class MgrApp : public rex::ReXApp {
+@@ -212,7 +256,7 @@ class MgrApp : public rex::ReXApp {
      REXLOG_INFO("[mgr-deko] MGR reNut D3D renderer; upstream SA2 adf3a4eee524; built {} {}",
                  __DATE__, __TIME__);
  #endif
@@ -170,7 +188,17 @@ index c742579..ff14474 100644
      if (!rex::cvar::HasNonDefaultValue("gpu_plugin")) {
        rex::cvar::SetFlagByName("gpu_plugin", "xenos");
      }
-@@ -359,6 +400,13 @@ class MgrApp : public rex::ReXApp {
+@@ -292,6 +336,9 @@ class MgrApp : public rex::ReXApp {
+     // a Bluetooth pad selects a user that cannot finish the sign-in flow.
+     config.input_factory = [](bool tool_mode) -> std::unique_ptr<rex::system::IInputSystem> {
+       auto input = rex::input::CreateDefaultInputSystem(tool_mode);
++#if MGR_TEST_PAD
++      if (auto pad = mgr::CreateTestPad()) input->AddDriver(std::move(pad));
++#endif
+       if (REXCVAR_GET(mgr_shared_input)) {
+         input->SetDeviceAssignment(std::make_unique<rex::input::SharedAssignment>());
+         REXLOG_INFO("[mgr-input] Shared player 1: all controllers use the signed-in profile");
+@@ -359,6 +406,13 @@ class MgrApp : public rex::ReXApp {
    }
  #endif
  
@@ -184,7 +212,7 @@ index c742579..ff14474 100644
    void OnPostLaunchModule(rex::system::XThread* thread) override {
      if (thread && banjo::renut_gpu::Active()) {
        // MGR indexes its five-way job scheduler by the guest PCR's logical CPU.
-@@ -497,6 +545,10 @@ class MgrApp : public rex::ReXApp {
+@@ -497,6 +551,10 @@ class MgrApp : public rex::ReXApp {
    std::atomic<bool> prewarm_stop_{false};
    bool closing_ = false;
  #endif
@@ -384,6 +412,221 @@ index 0000000..24c2e58
 +  const uint32_t done_at = ctx.r3.u32 + 380, done = __builtin_bswap32(1);
 +  std::memcpy(base + done_at + rex::memory::detail::PhysicalHostOffset(done_at), &done, sizeof done);
 +}
+diff --git a/app/mgr_src/mgr_test_pad.cpp b/app/mgr_src/mgr_test_pad.cpp
+new file mode 100644
+index 0000000..fb29e1d
+--- /dev/null
++++ b/app/mgr_src/mgr_test_pad.cpp
+@@ -0,0 +1,189 @@
++// One script at a time talks to it, a line for a line:
++//   pad <Xbox buttons, hex> <LT> <RT> <left x> <left y> <right x> <right y>   held until the next one, or the script ends
++//   shot <file>                                                             the game's picture, as a .ppm
++// The answer is "ok", or what went wrong.
++#include "mgr_test_pad.h"
++
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++#include <atomic>
++#include <cstdio>
++#include <filesystem>
++#include <mutex>
++#include <string>
++#include <thread>
++
++#include <rex/cvar.h>
++#include <rex/logging.h>
++
++#include "renut_engine/gpu/banjo_renut_capture.h"
++
++REXCVAR_DEFINE_STRING(mgr_test_socket, "", "MGR", "Test: a script plays through this socket (scripts/playtest.py)")
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++
++namespace mgr {
++namespace {
++
++using namespace rex;
++using namespace rex::input;
++
++constexpr DeviceId kTestPad = DeviceId(0x5445535450414400);  // "TESTPAD"
++
++const char* TakePicture(const std::string& path) {
++  rex::ui::RawImage image;
++  if (!renut::gpu::CaptureFrame(image, 5000)) return "the game shows no picture";
++  FILE* file = std::fopen(path.c_str(), "wb");
++  if (!file) return "the picture can't be written";
++  std::string row(size_t(image.width) * 3, '\0');
++  bool written = std::fprintf(file, "P6\n%u %u\n255\n", image.width, image.height) > 0;
++  for (uint32_t y = 0; y < image.height; ++y) {
++    const uint8_t* from = image.data.data() + y * image.stride;
++    for (uint32_t x = 0; x < image.width; ++x)
++      for (int c = 0; c < 3; ++c) row[x * 3 + c] = char(from[x * 4 + c]);
++    written &= std::fwrite(row.data(), 1, row.size(), file) == row.size();
++  }
++  return (std::fclose(file) == 0) & written ? "ok" : "the picture can't be written";
++}
++
++class TestPad final : public InputDriver {
++ public:
++  explicit TestPad(std::string path) : InputDriver(nullptr, 0), path_(std::move(path)) {}
++
++  ~TestPad() override {
++    stop_ = true;
++    if (listener_ >= 0) shutdown(listener_, SHUT_RDWR);  // ends accept
++    {
++      std::lock_guard lock(mutex_);
++      if (script_ >= 0) shutdown(script_, SHUT_RDWR);  // ends recv
++    }
++    if (thread_.joinable()) thread_.join();
++    if (listener_ >= 0) close(listener_);
++    if (bound_) unlink(path_.c_str());
++  }
++
++  X_STATUS Setup() override {
++    sockaddr_un address{};
++    address.sun_family = AF_UNIX;
++    if (path_.size() >= sizeof address.sun_path) return X_STATUS_UNSUCCESSFUL;
++    path_.copy(address.sun_path, path_.size());
++    if (std::filesystem::is_socket(path_)) unlink(path_.c_str());  // left by a crash
++    listener_ = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
++    if (listener_ < 0) return X_STATUS_UNSUCCESSFUL;
++    bound_ = bind(listener_, reinterpret_cast<sockaddr*>(&address), sizeof address) == 0;
++    if (!bound_ || chmod(path_.c_str(), 0600) != 0 || listen(listener_, 1) != 0) return X_STATUS_UNSUCCESSFUL;
++    thread_ = std::thread([this] { Listen(); });
++    return X_STATUS_SUCCESS;
++  }
++
++  void EnumerateDevices(std::vector<DeviceInfo>& out) override {
++    DeviceInfo info;
++    info.id = kTestPad;
++    info.name = "Test controller";
++    out.push_back(info);
++  }
++
++  X_RESULT GetDeviceState(DeviceId id, X_INPUT_STATE* out) override {
++    if (id != kTestPad) return X_ERROR_DEVICE_NOT_CONNECTED;
++    std::lock_guard lock(mutex_);
++    if (out) *out = state_;
++    return X_ERROR_SUCCESS;
++  }
++
++  X_RESULT GetDeviceCapabilities(DeviceId id, uint32_t, X_INPUT_CAPABILITIES* out) override {
++    if (id != kTestPad) return X_ERROR_DEVICE_NOT_CONNECTED;
++    if (!out) return X_ERROR_SUCCESS;
++    *out = {};
++    out->type = out->sub_type = 1;  // a gamepad
++    out->gamepad.buttons = 0xFFFF;
++    out->gamepad.left_trigger = out->gamepad.right_trigger = 0xFF;
++    out->gamepad.thumb_lx = out->gamepad.thumb_ly = out->gamepad.thumb_rx = out->gamepad.thumb_ry = 0x7FFF;
++    return X_ERROR_SUCCESS;
++  }
++
++  X_RESULT SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION*) override {
++    return id == kTestPad ? X_ERROR_SUCCESS : X_ERROR_DEVICE_NOT_CONNECTED;
++  }
++
++  // MGR asks for a keyboard's keys only.
++  X_RESULT GetDeviceKeystroke(DeviceId id, uint32_t, X_INPUT_KEYSTROKE*) override {
++    return id == kTestPad ? X_ERROR_EMPTY : X_ERROR_DEVICE_NOT_CONNECTED;
++  }
++
++ private:
++  void Listen() {
++    while (!stop_) {
++      const int script = accept4(listener_, nullptr, nullptr, SOCK_CLOEXEC);
++      if (script < 0) return;
++      {
++        std::lock_guard lock(mutex_);
++        script_ = script;
++      }
++      std::string line;
++      for (char c; !stop_ && recv(script, &c, 1, 0) == 1;) {
++        if (c != '\n') {
++          line += c;
++          continue;
++        }
++        const std::string answer = std::string(Do(line)) + "\n";
++        line.clear();
++        if (send(script, answer.data(), answer.size(), MSG_NOSIGNAL) != ssize_t(answer.size())) break;
++      }
++      std::lock_guard lock(mutex_);
++      script_ = -1;
++      close(script);
++      Hold({});
++    }
++  }
++
++  const char* Do(const std::string& line) {
++    unsigned buttons, lt, rt;
++    int lx, ly, rx, ry;
++    if (line.starts_with("shot ")) return TakePicture(line.substr(5));
++    if (std::sscanf(line.c_str(), "pad %x %u %u %d %d %d %d", &buttons, &lt, &rt, &lx, &ly, &rx, &ry) != 7)
++      return "not understood";
++    X_INPUT_GAMEPAD pad{};
++    pad.buttons = uint16_t(buttons);
++    pad.left_trigger = uint8_t(lt);
++    pad.right_trigger = uint8_t(rt);
++    pad.thumb_lx = int16_t(lx);
++    pad.thumb_ly = int16_t(ly);
++    pad.thumb_rx = int16_t(rx);
++    pad.thumb_ry = int16_t(ry);
++    std::lock_guard lock(mutex_);
++    Hold(pad);
++    return "ok";
++  }
++
++  void Hold(const X_INPUT_GAMEPAD& pad) {
++    state_.gamepad = pad;
++    state_.packet_number = uint32_t(state_.packet_number) + 1;
++  }
++
++  std::string path_;
++  int listener_ = -1;
++  bool bound_ = false;
++  std::atomic<bool> stop_ = false;
++  std::thread thread_;
++  std::mutex mutex_;  // the two below
++  int script_ = -1;
++  X_INPUT_STATE state_{};
++};
++
++}  // namespace
++
++std::unique_ptr<InputDriver> CreateTestPad() {
++  const std::string path = REXCVAR_GET(mgr_test_socket);
++  if (path.empty()) return nullptr;
++  auto pad = std::make_unique<TestPad>(path);
++  if (pad->Setup() != X_STATUS_SUCCESS) {
++    REXLOG_ERROR("[mgr] no test controller at {}", path);
++    return nullptr;
++  }
++  REXLOG_INFO("[mgr] a script can play through {}", path);
++  return pad;
++}
++
++}  // namespace mgr
+diff --git a/app/mgr_src/mgr_test_pad.h b/app/mgr_src/mgr_test_pad.h
+new file mode 100644
+index 0000000..368cd5c
+--- /dev/null
++++ b/app/mgr_src/mgr_test_pad.h
+@@ -0,0 +1,14 @@
++// A controller that a script holds, to try the game without a player (Revengeance PS4's scripts/playtest.py). Only in the
++// PC version.
++#pragma once
++
++#include <memory>
++
++#include <rex/input/input_driver.h>
++
++namespace mgr {
++
++// Null without mgr_test_socket.
++std::unique_ptr<rex::input::InputDriver> CreateTestPad();
++
++}  // namespace mgr
 diff --git a/app/src/cpu/sa2_gpu_wait.cpp b/app/src/cpu/sa2_gpu_wait.cpp
 index 61cffcc..c48bc3d 100644
 --- a/app/src/cpu/sa2_gpu_wait.cpp
@@ -7032,6 +7275,130 @@ index 0000000..d7fe9a5
 +  Check(rex::cvar::SetFlagByName("mgr_skip_logos", "true"), "mgr_skip_logos is a setting");
 +  Check(Start(memory) == kLoadFrames && g_shown == 0, "with it, the title comes when the loading is done");
 +  Check(OnlyTheFlag(memory), "and only the logos' flag is written");
++  return g_failed != 0;
++}
+diff --git a/app/tests/test_mgr_test_pad.cpp b/app/tests/test_mgr_test_pad.cpp
+new file mode 100644
+index 0000000..d142872
+--- /dev/null
++++ b/app/tests/test_mgr_test_pad.cpp
+@@ -0,0 +1,118 @@
++// The test controller (mgr_src/mgr_test_pad.cpp) in the real input system, with a script's side and a picture made up
++// here. After Revengeance PS4's scripts/build-mgr.sh pc, whose library it uses:
++// T=sdk/thirdparty B=~/mgr-build/build-pc; clang++ -std=c++23 -march=x86-64-v2 -DSPDLOG_COMPILED_LIB -DSPDLOG_FMT_EXTERNAL
++//   -Isdk/include -Iapp/src -I$T/fmt/include -I$T/spdlog/include -I$T/tomlplusplus/include -I$T/simde -I$T/cli11/include
++//   app/tests/test_mgr_test_pad.cpp -L$B -lrexruntime -lspdlog -lfmt -Wl,-rpath,$B -o pad && ./pad
++#include "../mgr_src/mgr_test_pad.cpp"
++
++#include <chrono>
++#include <cstdio>
++#include <fstream>
++#include <iterator>
++
++#include <rex/input/device_assignment.h>
++#include <rex/input/input_system.h>
++#include <rex/input/nop/nop_input_driver.h>
++
++namespace {
++bool g_presenting = true;
++int g_failed;
++
++void Check(bool ok, const char* what) {
++  printf("%s %s\n", ok ? "ok  " : "FAIL", what);
++  g_failed += !ok;
++}
++
++struct Script {
++  int fd = socket(AF_UNIX, SOCK_STREAM, 0);
++  bool open;
++  explicit Script(const std::string& path) {
++    sockaddr_un a{};
++    a.sun_family = AF_UNIX;
++    std::snprintf(a.sun_path, sizeof a.sun_path, "%s", path.c_str());
++    open = connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0;
++  }
++  ~Script() { close(fd); }
++  std::string Say(const std::string& text) {
++    if (write(fd, text.data(), text.size()) != ssize_t(text.size())) return "gone";
++    std::string answer;
++    for (char c; read(fd, &c, 1) == 1 && c != '\n';) answer += c;
++    return answer;
++  }
++};
++
++rex::input::X_INPUT_GAMEPAD Read(rex::input::InputSystem& input) {
++  rex::input::X_INPUT_STATE state{};
++  input.GetState(0, &state);
++  return state.gamepad;
++}
++}  // namespace
++
++namespace renut::gpu {
++// 2 x 2, with a row that is longer than the picture.
++bool CaptureFrame(rex::ui::RawImage& out, int) {
++  out.width = out.height = 2;
++  out.stride = 12;
++  out.data = {1, 2, 3, 0, 4, 5, 6, 0, 99, 99, 99, 99, 7, 8, 9, 0, 10, 11, 12, 0};
++  return g_presenting;
++}
++}  // namespace renut::gpu
++
++int main() {
++  const std::string folder = std::filesystem::temp_directory_path() / ("test-pad-" + std::to_string(getpid()));
++  std::filesystem::create_directory(folder);
++  const std::string path = folder + "/pad", picture = folder + "/a picture.ppm";
++
++  Check(mgr::CreateTestPad() == nullptr, "without the setting there is no test controller");
++  rex::cvar::SetFlagByName("mgr_test_socket", folder + "/" + std::string(200, 'x'));
++  Check(mgr::CreateTestPad() == nullptr, "nor with a path that is too long");
++  rex::cvar::SetFlagByName("mgr_test_socket", path);
++  std::ofstream(path) << "somebody's";
++  Check(mgr::CreateTestPad() == nullptr && std::filesystem::file_size(path) == 10, "nor over somebody's file");
++  std::filesystem::remove(path);
++  sockaddr_un old{};
++  old.sun_family = AF_UNIX;
++  path.copy(old.sun_path, sizeof old.sun_path - 1);
++  bind(socket(AF_UNIX, SOCK_STREAM, 0), reinterpret_cast<sockaddr*>(&old), sizeof old);  // a crash leaves it behind
++  {
++    rex::input::InputSystem input(nullptr);
++    auto pad = mgr::CreateTestPad();
++    Check(pad != nullptr, "with it there is one, also after a crash");
++    if (!pad) return 1;
++    struct stat s{};
++    Check(stat(path.c_str(), &s) == 0 && (s.st_mode & 0777) == 0600, "only its owner can use it");
++    input.AddDriver(std::move(pad));
++    input.AddDriver(std::make_unique<rex::input::nop::NopInputDriver>(nullptr, 1));
++    input.SetDeviceAssignment(std::make_unique<rex::input::SharedAssignment>());
++    Check(Read(input).buttons == 0, "nothing is pressed at first");
++    {
++      Script script(path);
++      Check(script.open && script.Say("pad 1010 0 255 -32768 32767 5 -5\n") == "ok", "a script presses buttons");
++      const auto g = Read(input);
++      Check(g.buttons == 0x1010 && g.left_trigger == 0 && g.right_trigger == 255 && g.thumb_lx == -32768 &&
++                g.thumb_ly == 32767 && g.thumb_rx == 5 && g.thumb_ry == -5,
++            "and the game reads them");
++      Check(script.Say("shot " + picture + "\n") == "ok", "a script takes a picture");
++      std::ifstream file(picture, std::ios::binary);
++      const std::string got{std::istreambuf_iterator<char>(file), {}};
++      Check(got == std::string("P6\n2 2\n255\n\1\2\3\4\5\6\7\10\11\12\13\14"), "and it is the game's");
++      Check(script.Say("shot /no/such/folder/a.ppm\n") != "ok", "a picture that can't be written is no success");
++      g_presenting = false;
++      Check(script.Say("shot " + picture + "\n") != "ok", "nor is one the game doesn't give");
++      Check(script.Say("jump\n") != "ok" && script.Say("pad 1\n") != "ok" && Read(input).buttons == 0x1010,
++            "what it doesn't understand changes nothing");
++    }
++    for (int i = 0; i < 200 && Read(input).buttons != 0; ++i) usleep(10000);
++    Check(Read(input).buttons == 0, "a script that ends lets go of the buttons");
++    Script second(path);
++    Check(second.open && second.Say("pad 8000 0 0 0 0 0 0\n") == "ok" && Read(input).buttons == 0x8000,
++          "the next script can go on");
++    const auto start = std::chrono::steady_clock::now();
++    input.Shutdown();
++    Check(std::chrono::steady_clock::now() - start < std::chrono::seconds(1), "the game closes with a script still there");
++  }
++  Check(!std::filesystem::exists(path), "and leaves nothing behind");
++  std::filesystem::remove_all(folder);
++  printf("%d failed\n", g_failed);
 +  return g_failed != 0;
 +}
 diff --git a/app/thirdparty/plume/plume_render_interface_types.h b/app/thirdparty/plume/plume_render_interface_types.h

@@ -131,6 +131,24 @@ send the movie to the PS4: do the same with the Xbox 360's `ev0000` and report b
 This shows whether the port starts, which buttons it draws and whether the PS3's movies play. It says **nothing about
 the PS4's speed or memory**: the PC has another graphics driver, more memory and another processor.
 
+**The play test first.** It opens the game with a copy of the saves, loads the last one, plays for two minutes by itself,
+takes pictures and checks the log. It needs the desktop, outside the container, and at least one save. Ask the owner to
+leave the window visible and the controllers alone, then:
+
+```bash
+python3 scripts/playtest.py
+```
+
+It ends with PASSED or FAILED and the reasons. Look at the pictures in `~/mgr-build/pc-test/pictures` too: PlayStation
+buttons, nothing missing or in wrong colours. Copy `report.txt` from there to `~/mgr-work`: the next test starts anew.
+
+The steps in `scripts/playtest.txt` were written without the game, so the first time a menu may need other buttons. Then
+go step by step (`start`, `do "press cross; picture menu"`, `stop`; the top of `playtest.py` explains them), look at each
+picture, correct the file, and put the corrected steps in the report. If it fails for any other reason, report that and
+don't change the test.
+
+**Then the owner plays.**
+
 **Every start moves `run.log` to `run-before.log` and drops the older one.** Copy both to `~/mgr-work` first if they
 are from a try nobody has reported yet, and copy the new one after each start below.
 
@@ -175,8 +193,8 @@ Write `~/mgr-work/report6.md` and show it to the owner as text they can copy, at
 - what worked, what didn't, and every change you made to the scripts;
 - what `ps3_icons.py` said, if it wasn't what step 3 expects;
 - the packages' sizes, how many movies are ready, and `ev0000`'s two counts;
-- step 6: how far the PC version got, the answers, and the `[patch]`, `[overlay]`, `[movie]` and error lines of its log;
-  what happened to the deleted save, with its lines;
+- step 6: the play test's `report.txt`; how far the PC version got, the answers, and the `[patch]`, `[overlay]`,
+  `[movie]` and error lines of its log; what happened to the deleted save, with its lines;
 - what you saw and what you only suspect.
 
 Then offer the owner the test below.

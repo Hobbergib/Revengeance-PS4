@@ -126,7 +126,7 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
 - LTO (`MGR_LTO=1` for `build-mgr.sh app` and `pkg`; CMake's `MGR_PS4_LTO`) optimizes the game's code, the port's and
   the renderer's as one program, as the Switch build does: thin LTO in a build folder of its own (`build-app-lto`), the
   package is `MGR-vXX.YY-lto.pkg`. The kit links with OpenOrbis's `ld.lld` of LLVM 12, which can't read clang 21's
-  bitcode, so `ld.lld-21` links this one. Built with stand-in game code only, not run on a console: off by default.
+  bitcode, so `ld.lld-21` links this one. Not run on a console yet: off by default.
 
 ## Renderer
 
@@ -223,6 +223,9 @@ from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of
   `OrbShdr` record that Sony's compiler adds (`SearchBinaryInfo` in `src/video_core/amdgpu/regs_shader.h`) and stops
   with "Shader binary info not found" without it. This port's shaders come from Mesa's compiler, which doesn't write it.
   This is from reading the source, not from a run. An emulator wouldn't show the PS4's speed either.
+- **The play test** (`scripts/playtest.py`, steps in `playtest.txt`) plays the PC version by itself, takes pictures and
+  checks the log. The game reads its buttons from `app/mgr_src/mgr_test_pad.cpp`, which is only in the PC program.
+  `python3 scripts/test_playtest.py` checks the script without the game.
 
 ## Diagnostics
 

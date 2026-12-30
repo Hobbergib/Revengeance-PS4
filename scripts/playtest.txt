@@ -1,0 +1,13 @@
+# What scripts/playtest.py plays: load the last save, fight, codec, pause menu. Its first lines explain the steps.
+wait "Title_Alpha_s" 60                 # the title screen's movie
+pause 3; picture title
+press options; pause 3; picture menu
+until "GameData_0" 60 press cross       # Continue
+pause 30; picture loaded
+play 60
+press touchpad; pause 3; picture codec
+press circle; pause 2
+press options; pause 2; picture pause-menu
+press options; pause 1
+play 60
+picture end
