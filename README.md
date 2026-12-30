@@ -29,8 +29,6 @@ in this repository, and there is no package to download: you [build your own](do
 |---|---|
 | OPTIONS | Start: pause |
 | Touch pad (press) | Select: the codec |
-| L3 + R3 | Ripper Mode |
-| Everything else | the button the game shows |
 
 ## Settings
 
@@ -42,16 +40,6 @@ You don't need any. They are in `/data/MGR/mgr.toml`, written on the first start
 | `mgr_check_ahead` | true | Uses spare CPU cores to draw faster. If models flicker, try false |
 | `mgr_gpu_all_backends` | true | Uses the whole GPU to draw. If parts of the picture are missing, try false |
 | `mgr_frame_counter` | 0 | 1 shows the frame rate, 2 also the times |
-
-## Problems
-
-- **Xbox buttons?** The package was built without the PS3's pictures. See
-  [the PS3's buttons](docs/BUILD.md#the-ps3s-buttons-and-movies).
-- **Cutscenes at 30 fps?** The game itself draws its live cutscenes at 30.
-- **Something else?** Open an [issue](../../issues) with your PS4 model and firmware, what you were doing, and the newest
-  log from `/data/MGR/logs/`.
-
-How it works inside: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Credits and licence
 
