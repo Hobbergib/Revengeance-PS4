@@ -265,7 +265,7 @@ v00.01 to v00.09 are [MGR-PS4](https://github.com/iHaiDeeZ/MGR-PS4)'s. Revengean
 | v00.07 | The rebuilt generator, the PS4's bare macro forms, the unfused multiply-adds: heavy play 47-49 fps at 1080p (game thread 16-21 ms a frame, against 33-35 in v00.05), up to 60 elsewhere |
 | v00.08 | The `[waits]` report, the `[movie]` line on scatter reads, the PC's census counters off (an atomic add per kernel call on one shared counter) |
 | v00.09 | The clock on the TSC: the game ran too fast and the story movies stalled (below) |
-| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. The PS3's button pictures and movies, with a DualShock 4 and a touch pad icon drawn for this port, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Deleting a save works. Tried on the PC only, where those two patches aren't used; the save not yet with the real game |
+| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. The PS3's button pictures and movies, with a DualShock 4 and a touch pad icon drawn for this port, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Deleting a save works. Tried on the PC only, with the real game; those two patches aren't used there |
 
 ### The clock (v00.09)
 
@@ -305,6 +305,10 @@ resolution), change one thing, measure again. In this order:
    console before it). `0036` lets the GPU draw with all 8 of its render backends instead of 4, which matters most at
    1080p; its author hadn't tried it on a console. `mgr_gpu_all_backends = false` turns `0036` off.
 4. **PS4 Pro:** nothing uses its extra speed yet. Needs someone with a Pro to try it.
+5. **Stops of 0.2 to 0.35 s where a new area loads**, for example at the door after the first fight in chapter 1 (224 ms
+   on the PC). The cause isn't known. The time is on the game's thread, 30 to 55 MB are read around it, and no save is
+   near. mgr-ps5 logged stops of 280 to 360 ms too, at least one from replacing the save's file on a slow drive. A CPU
+   profile of such a moment on the PC would show whether the game's thread works or waits there.
 
 Once the port is tested and stable: **a builder with a window**, for Windows and Linux. You pick your game files, tick the
 optional parts (the PS3's buttons and movies) and get the package. It would run the same scripts; the build needs Ubuntu
