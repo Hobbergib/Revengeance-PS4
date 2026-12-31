@@ -317,9 +317,17 @@ resolution), change one thing, measure again. In this order:
    from replacing the save's file on a slow drive. `perf` on the PC (`cycles:u` with `--switch-events` needs no admin
    rights) would show whether the game's thread works or waits there.
 
-Once the port is tested and stable: **a builder with a window**, for Windows and Linux. You pick your game files, tick the
-optional parts (the PS3's buttons and movies) and get the package. It would run the same scripts; the build needs Ubuntu
-24.04, so on Windows through WSL 2.
+Once the port is tested and stable: **a builder with a window**, for Windows and Linux. You pick your game files, tick
+the optional parts (the PS3's buttons and movies) and get **one package with everything in it**: no loose files to
+copy, and deleting the app on the home screen removes the game too. It would run the same scripts; the build needs
+Ubuntu 24.04, so on Windows through WSL 2.
+
+For the one package, the game goes to `/app0/game_root` and the PS3's movies replace the Xbox 360's there. The
+toolchain's own `PkgTool` made packages of 5, 7.5 and 20 GB from empty test files (4.5 minutes for the 20), so
+ps4-kit's note about a stop past 4 GB doesn't hold here. Still to do: the port looks for the game in the package
+first, `build-mgr.sh pkg` puts it there, and a console has to show that installing works and that reading from the
+package is as fast as from `/data/MGR`. Saves, settings and logs stay in `/data/MGR`. Whoever builds it must not share
+it: it holds the game.
 
 Looked at and left out: lower shadow and effect quality or presets (they save GPU time, and the GPU isn't the limit),
 and compiling shaders at build time, caching pipelines and preparing them at start (already there).
