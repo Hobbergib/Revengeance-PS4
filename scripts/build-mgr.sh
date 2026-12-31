@@ -8,6 +8,9 @@
 #   scripts/build-mgr.sh pkg          out/MGR-vXX.YY.pkg (MGR_VERSION=XX.YY), with the PS3 icons if you made them
 #   scripts/build-mgr.sh pc           the same port as a Linux program, to try it without a PS4 (scripts/run-pc.sh)
 #
+# MGR_FULL=1 for pkg: the whole game in the package (MGR-vXX.YY-full.pkg), with the PS3's movies in place of its own if
+# you made them. Nothing to copy to the console besides. MGR_MOVIES=<folder> takes others, MGR_MOVIES=none the game's.
+#
 # MGR_LTO=1 for app and pkg: the game's code and the renderer optimized as one program (LTO), in a build folder and a
 # package (MGR-vXX.YY-lto.pkg) of their own.
 #
@@ -22,6 +25,7 @@
 #   ~/mgr-build/build-pc          the Linux program (sa2, librexruntime.so)
 #   ~/mgr-build/patches           changed parts of the game's files, for the package (or MGR_PATCHES=<folder>): the PS3
 #                                 icons of scripts/dumps/ps3_icons.py (game data: never distribute)
+#   ~/mgr-build/ps3-movies        the PS3's movies of scripts/dumps/ps3_movies.py, for MGR_FULL=1 and the PC version
 #   ~/mgr-build/shaders           the shader containers and the SPIR-V cache (game data: never distribute)
 #
 # A second tree for an A/B build (2026-11-04, the optimised codegen): MGR_SRC=<a copy of the checkout>,
@@ -213,14 +217,16 @@ pc)
     echo "PC version built: start it with scripts/run-pc.sh"
     ;;
 pkg)
-    # out/MGR-vXX.YY.pkg (MGR_VERSION=00.01). The game itself is not in it: copy your extracted disc to the
-    # console's /data/MGR/game_root (default.xex + media/). The PS3 icons are, if you made them: then the package
-    # holds pictures of the game, and is for your own console only.
+    # out/MGR-vXX.YY.pkg (MGR_VERSION=00.01). The game itself is only in it with MGR_FULL=1: otherwise copy your
+    # extracted disc to the console's /data/MGR/game_root (default.xex + media/). The PS3 icons are in both, if you
+    # made them: then the package holds pictures of the game, and is for your own console only.
     VERSION="${MGR_VERSION:-00.00}"
     EBOOT="$APP_BUILD/sa2_eboot/eboot.bin"
     [ -f "$EBOOT" ] || { echo "no $EBOOT: run '$0 app' first" >&2; exit 1; }
     PATCHES="${MGR_PATCHES:-$MGR/patches}"
     [ -z "${MGR_PATCHES:-}" ] || [ -d "$PATCHES" ] || { echo "no folder $PATCHES (MGR_PATCHES)" >&2; exit 1; }
+    MOVIES="${MGR_MOVIES:-$MGR/ps3-movies}"
+    [ -z "${MGR_MOVIES:-}" ] || [ "$MOVIES" = none ] || [ -d "$MOVIES" ] || { echo "no folder $MOVIES (MGR_MOVIES)" >&2; exit 1; }
     STAGE="$MGR/stage"
     rm -rf "$STAGE"
     mkdir -p "$STAGE/sce_sys"
@@ -243,10 +249,18 @@ pkg)
     else
         echo "== without the PS3 icons (scripts/dumps/ps3_icons.py makes them from your dumps)"
     fi
+    if [ "${MGR_FULL:-0}" = 1 ]; then
+        [ -f "$PS4_KIT/scripts/fix-pkgtool.py" ] || { echo "$PS4_KIT is older than this: run scripts/setup-linux.sh again" >&2; exit 1; }
+        SUFFIX="$SUFFIX-full"
+        mkdir -p "$PSB/out"
+        set -- "$GAME" "$STAGE/game_root" --space "$PSB/out"
+        [ ! -d "$MOVIES" ] || set -- "$@" --movies "$MOVIES"
+        python3 "$HERE/scripts/stage_game.py" "$@"
+    fi
     PKG="$(bash "$PS4_KIT/scripts/make-pkg.sh" "$STAGE" MGRR00001 "Metal Gear Rising: Revengeance" "$VERSION" MGR \
         "$PSB/out" | tail -1)"
     mkdir -p "$HERE/out" "$MGR/oelf"
-    cp "$PKG" "$HERE/out/MGR-v$VERSION$SUFFIX.pkg"
+    mv "$PKG" "$HERE/out/MGR-v$VERSION$SUFFIX.pkg"
     cp "$APP_BUILD/sa2" "$MGR/oelf/v$VERSION$SUFFIX.elf" 2>/dev/null || true
     ls -la "$HERE/out/MGR-v$VERSION$SUFFIX.pkg"
     ;;

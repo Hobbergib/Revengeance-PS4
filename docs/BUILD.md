@@ -45,13 +45,15 @@ console.
    bash scripts/build-mgr.sh codegen
    bash scripts/build-mgr.sh shaders
    bash scripts/build-mgr.sh app
-   MGR_VERSION=00.15 bash scripts/build-mgr.sh pkg
+   MGR_VERSION=00.16 bash scripts/build-mgr.sh pkg
    ```
 
    `host` builds the code generator and the shader translator, `codegen` writes the game's C++ from your
    `default.xex`, `shaders` translates the shaders of your `data000.cpk`, `app` compiles the eboot (about 1.5 GB of
-   RAM per compile job) and `pkg` makes **`out/MGR-v00.15.pkg`** (title ID `MGRR00001`, about 115 MB: the game's
+   RAM per compile job) and `pkg` makes **`out/MGR-v00.16.pkg`** (title ID `MGRR00001`, about 115 MB: the game's
    files aren't in it, but for the button pictures if you made them).
+
+   To have the game in the package too, see [One package with everything](#one-package-with-everything): then skip step 5.
 
 5. Copy your game (`default.xex` and `media/`, 7.3 GB) to the console's `/data/MGR/game_root`, with GoldHEN's FTP server
    on. From Linux:
@@ -120,11 +122,31 @@ python3 scripts/upload-data.py ~/mgr-build/ps3-movies --host YOUR_PS4_IP --dest 
 
 Add `--only ev0000` to the first command to try a single movie. To go back, delete `/data/MGR/overlay`.
 
+## One package with everything
+
+With `MGR_FULL=1` the whole game goes into the package, and the PS3's movies in place of the Xbox 360's if you made them
+(`MGR_MOVIES=none` leaves them out). There is nothing else to copy, and deleting the app on the home screen removes the
+game too. Your saves and settings stay in `/data/MGR`.
+
+```bash
+MGR_FULL=1 MGR_VERSION=00.16 bash scripts/build-mgr.sh pkg
+```
+
+It makes `out/MGR-v00.16-full.pkg`: about 7.5 GB, and with the PS3's movies about 20. **It hasn't been tried on a console
+yet.** Good to know:
+
+- The PC needs that much free space. The PS4 needs it twice if you copy the package to it first: delete the copy after
+  the installation. A USB drive with it has to be exFAT.
+- The port looks in its package first. When it runs from there, you can delete `/data/MGR/game_root` and
+  `/data/MGR/overlay`.
+- A newer version has to be a full package again, or the game has to be in `/data/MGR/game_root`.
+- It holds the whole game: never share it.
+
 ## Your files
 
 Everything sits in **`/data/MGR/`**:
 
-- `game_root/`: your game (`default.xex` and `media/`), copied there by you
+- `game_root/`: your game (`default.xex` and `media/`), copied there by you, if it isn't in the package
 - `mgr/`: the Xbox 360 profile and your saves
 - `overlay/`: files the port reads in place of the game's, such as the PS3's movies (you make this folder)
 - `mgr.toml`: the [settings](../README.md#settings)

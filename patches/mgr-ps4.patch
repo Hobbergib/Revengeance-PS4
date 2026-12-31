@@ -102,11 +102,49 @@ index f7c3be9..209b496 100644
  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
      target_compile_options(sa2 PRIVATE -ffp-contract=off -fno-strict-aliasing)
  endif()
+diff --git a/app/mgr_src/mgr_game_folder.h b/app/mgr_src/mgr_game_folder.h
+new file mode 100644
+index 0000000..199b648
+--- /dev/null
++++ b/app/mgr_src/mgr_game_folder.h
+@@ -0,0 +1,32 @@
++// Where the game (default.xex and media/) is, when no setting says it.
++#pragma once
++
++#include <filesystem>
++#include <system_error>
++
++namespace mgr {
++
++// game_root/ in 'package' (the PS4's /app0, if the package was built with the game in it), then game_root/ or
++// assets/game_root/ in 'folder', the program's, or in one above it. Empty when there is none.
++inline std::filesystem::path FindGameFolder(const std::filesystem::path& package, const std::filesystem::path& folder) {
++  std::error_code ec;
++  auto game_in = [&](const std::filesystem::path& place) {
++    return !place.empty() && std::filesystem::is_regular_file(place / "default.xex", ec);
++  };
++  if (!package.empty() && game_in(package / "game_root")) {
++    return package / "game_root";
++  }
++  for (auto candidate = folder; !candidate.empty(); candidate = candidate.parent_path()) {
++    for (const auto& sub : {std::filesystem::path("game_root"), std::filesystem::path("assets") / "game_root"}) {
++      if (game_in(candidate / sub)) {
++        return candidate / sub;
++      }
++    }
++    if (candidate == candidate.parent_path()) {
++      break;
++    }
++  }
++  return {};
++}
++
++}  // namespace mgr
 diff --git a/app/mgr_src/mgr_main.cpp b/app/mgr_src/mgr_main.cpp
-index c742579..56cfe99 100644
+index c742579..dde36da 100644
 --- a/app/mgr_src/mgr_main.cpp
 +++ b/app/mgr_src/mgr_main.cpp
-@@ -24,6 +24,9 @@
+@@ -24,8 +24,12 @@
  #include <rex/runtime.h>
  #include <rex/ui/keybinds.h>
  #include <rex/input/input_system.h>
@@ -115,8 +153,11 @@ index c742579..56cfe99 100644
 +#endif
  #include <rex/system/xthread.h>
  
++#include "mgr_game_folder.h"
  #include "mgr_missing_functions.h"
-@@ -37,6 +40,10 @@ REXCVAR_DEFINE_BOOL(mgr_shared_input, true, "MGR input",
+ 
+ #if defined(MGR_NATIVE_RENDERER) || defined(MGR_RENUT_RENDERER)
+@@ -37,6 +41,10 @@ REXCVAR_DEFINE_BOOL(mgr_shared_input, true, "MGR input",
                      "Route all controllers to player 1 for MGR's single signed-in profile")
      .lifecycle(rex::cvar::Lifecycle::kInitOnly);
  
@@ -127,7 +168,7 @@ index c742579..56cfe99 100644
  #if defined(MGR_RENUT_RENDERER)
  #include "renut_engine/gpu/banjo_renut_select.h"
  #include "renut_engine/gpu/overlay/app_integration.h"
-@@ -179,6 +186,35 @@ class MgrApp : public rex::ReXApp {
+@@ -179,6 +187,35 @@ class MgrApp : public rex::ReXApp {
      return std::unique_ptr<MgrApp>(new MgrApp(ctx, "mgr", PPCImageConfig));
    }
  
@@ -163,7 +204,7 @@ index c742579..56cfe99 100644
    std::string_view BuiltInConfig() const override {
  #if defined(MGR_RENUT_RENDERER)
      return "sa2_renderer = \"renut\"\n"
-@@ -192,7 +228,15 @@ class MgrApp : public rex::ReXApp {
+@@ -192,7 +229,17 @@ class MgrApp : public rex::ReXApp {
  #endif
             "input_xbox_layout = true\nmgr_shared_input = true\n"
             "sa2_renut_msaa = 0\nswitch_profile_report = false\nswitch_profile_stacks = false\n"
@@ -172,14 +213,16 @@ index c742579..56cfe99 100644
 +           // TV's size: not the default until it has held 60 fps in heavy fights on a console.
 +           "sa2_render_height_handheld = 720\nsa2_render_height_docked = 720\n"
 +           // The user's PS3 movies, if they are there, and the PS3's icons, if the package was built with them.
-+           "vfs_overlay = \"/data/MGR/overlay\"\nvfs_patches = \"/app0/patches\"\n";
++           "vfs_overlay = \"/data/MGR/overlay\"\nvfs_patches = \"/app0/patches\"\n"
++           // The list of the game's files, which is written: not next to a game in the package (/app0/cache).
++           "vfs_path_index = \"/data/MGR/cache/vfs_index_game_root.bin\"\n";
 +#else
             "sa2_render_height_handheld = 360\nsa2_render_height_docked = 360\n";
 +#endif
  #elif REX_PLATFORM_SWITCH
      // Performance baseline; explicit mgr.toml values still override these.
      return "sa2_renderer_native = true\ninput_xbox_layout = true\n"
-@@ -212,7 +256,7 @@ class MgrApp : public rex::ReXApp {
+@@ -212,7 +259,7 @@ class MgrApp : public rex::ReXApp {
      REXLOG_INFO("[mgr-deko] MGR reNut D3D renderer; upstream SA2 adf3a4eee524; built {} {}",
                  __DATE__, __TIME__);
  #endif
@@ -188,7 +231,7 @@ index c742579..56cfe99 100644
      if (!rex::cvar::HasNonDefaultValue("gpu_plugin")) {
        rex::cvar::SetFlagByName("gpu_plugin", "xenos");
      }
-@@ -292,6 +336,9 @@ class MgrApp : public rex::ReXApp {
+@@ -292,6 +339,9 @@ class MgrApp : public rex::ReXApp {
      // a Bluetooth pad selects a user that cannot finish the sign-in flow.
      config.input_factory = [](bool tool_mode) -> std::unique_ptr<rex::system::IInputSystem> {
        auto input = rex::input::CreateDefaultInputSystem(tool_mode);
@@ -198,7 +241,7 @@ index c742579..56cfe99 100644
        if (REXCVAR_GET(mgr_shared_input)) {
          input->SetDeviceAssignment(std::make_unique<rex::input::SharedAssignment>());
          REXLOG_INFO("[mgr-input] Shared player 1: all controllers use the signed-in profile");
-@@ -359,6 +406,13 @@ class MgrApp : public rex::ReXApp {
+@@ -359,6 +409,13 @@ class MgrApp : public rex::ReXApp {
    }
  #endif
  
@@ -212,7 +255,43 @@ index c742579..56cfe99 100644
    void OnPostLaunchModule(rex::system::XThread* thread) override {
      if (thread && banjo::renut_gpu::Active()) {
        // MGR indexes its five-way job scheduler by the guest PCR's logical CPU.
-@@ -497,6 +551,10 @@ class MgrApp : public rex::ReXApp {
+@@ -459,27 +516,15 @@ class MgrApp : public rex::ReXApp {
+ #endif
+   }
+ 
+-  // Without --game_data_root, look for game_root/ or assets/game_root/ next to the executable or in a parent folder.
++  // Without --game_data_root: the game in the package, or next to the executable or above it.
+   void OnConfigurePaths(rex::PathConfig& paths) override {
+-    if (!paths.game_data_root.empty()) {
+-      return;
+-    }
+-    std::error_code ec;
+-    const auto folder = rex::filesystem::GetExecutableFolder();
+-    if (folder.empty()) {
+-      return;
+-    }
+-    for (auto candidate = folder; !candidate.empty(); candidate = candidate.parent_path()) {
+-      for (const auto& sub : {std::filesystem::path("game_root"),
+-                              std::filesystem::path("assets") / "game_root"}) {
+-        if (std::filesystem::is_regular_file(candidate / sub / "default.xex", ec)) {
+-          paths.game_data_root = candidate / sub;
+-          return;
+-        }
+-      }
+-      if (candidate == candidate.parent_path()) {
+-        break;
+-      }
++    if (paths.game_data_root.empty()) {
++#if REX_PLATFORM_PS4
++      const std::filesystem::path package = "/app0";
++#else
++      const std::filesystem::path package;
++#endif
++      paths.game_data_root = mgr::FindGameFolder(package, rex::filesystem::GetExecutableFolder());
+     }
+   }
+ 
+@@ -497,6 +542,10 @@ class MgrApp : public rex::ReXApp {
    std::atomic<bool> prewarm_stop_{false};
    bool closing_ = false;
  #endif
@@ -6406,10 +6485,10 @@ index 0000000..c7adadd
 +}
 diff --git a/app/tests/test_mgr_file_changes.cpp b/app/tests/test_mgr_file_changes.cpp
 new file mode 100644
-index 0000000..28ae351
+index 0000000..4547a12
 --- /dev/null
 +++ b/app/tests/test_mgr_file_changes.cpp
-@@ -0,0 +1,467 @@
+@@ -0,0 +1,486 @@
 +// The game's files with changes that are not in the game's folder: the overlay (vfs_overlay: a folder whose files are
 +// read in place of the game's) and the patches (vfs_patches: changed parts of a game file). And the files the game
 +// deletes, its saves. On the PC, with the SDK's real host path device and files made up here. Built and run by run_mgr_file_changes_test.sh; with two arguments,
@@ -6599,6 +6678,24 @@ index 0000000..28ae351
 +  g.Mount();
 +  CHECK(g.device->ApplyOverlay(g.overlay) == 0);
 +  CHECK(g.Read(kMovie) == old);
++  rex::cvar::SetFlagByName("vfs_index", "false");
++}
++void OneIndexForTwoFolders() {
++  // On the PS4, the game in /data/MGR and the one in the package share an index file (vfs_path_index).
++  const Bytes loose = Noise(1000), packed = Noise(1000);
++  Game g({{"media/movie/Open.usm", loose}, {"media/old.bin", Noise(10)}});
++  const fs::path index = g_work / "data/cache/index.bin", folder = g.root, package = g_work / "app0/game_root";
++  Write(package / "media/movie/Open.usm", packed);
++  rex::cvar::SetFlagByName("vfs_index", "true");
++  rex::cvar::SetFlagByName("vfs_path_index", index.string());
++  for (int start = 0; start < 4; ++start) {
++    g.root = start % 2 ? package : folder;
++    g.Mount();
++    CHECK(g.Read(kMovie) == (start % 2 ? packed : loose));
++    CHECK((g.Find("media\\old.bin") != nullptr) == !(start % 2));
++  }
++  CHECK(fs::exists(index) && !fs::exists(package.parent_path() / "cache"));
++  rex::cvar::SetFlagByName("vfs_path_index", "");
 +  rex::cvar::SetFlagByName("vfs_index", "false");
 +}
 +void WritableFoldersStayAsTheyAre() {
@@ -6829,6 +6926,7 @@ index 0000000..28ae351
 +    {"the overlay adds no files", OverlayAddsNothing},
 +    {"no overlay and no patches change nothing", NoOverlayChangesNothing},
 +    {"without the overlay it is the game's file again", OverlayGoneIsTheGameAgain},
++    {"the game's folder and the package share an index file", OneIndexForTwoFolders},
 +    {"writable folders (saves) stay as they are", WritableFoldersStayAsTheyAre},
 +    {"a patched file reads as if it were whole", PatchedReads},
 +    {"the game reads the patched file", PatchThroughTheDevice},
@@ -6920,6 +7018,56 @@ index 0000000..13adf66
 +  CHECK(r.late == 300 && r.missed_two == 0);
 +  std::printf("%s\n", g_failed ? "failed" : "ok");
 +  return g_failed != 0;
++}
+diff --git a/app/tests/test_mgr_game_folder.cpp b/app/tests/test_mgr_game_folder.cpp
+new file mode 100644
+index 0000000..d14d705
+--- /dev/null
++++ b/app/tests/test_mgr_game_folder.cpp
+@@ -0,0 +1,44 @@
++// Where the port finds the game (mgr_game_folder.h): in its own package first, then next to the program.
++//   clang++ -std=c++20 -Wall -Werror -Iapp/mgr_src app/tests/test_mgr_game_folder.cpp -o t && ./t
++#include "mgr_game_folder.h"
++
++#include <cstdio>
++#include <fstream>
++#include <string>
++
++namespace fs = std::filesystem;
++
++int main() {
++  const fs::path work = fs::temp_directory_path() / "mgr-game-folder-test";
++  const fs::path package = work / "app0", data = work / "data/MGR";
++  int failures = 0;
++  auto game = [](const fs::path& folder) {
++    fs::create_directories(folder);
++    std::ofstream(folder / "default.xex") << "x";
++  };
++  auto check = [&](const char* what, const fs::path& found, const fs::path& expected) {
++    if (found == expected) return;
++    ++failures;
++    std::printf("FAIL %s: '%s' and not '%s'\n", what, found.c_str(), expected.c_str());
++  };
++  fs::remove_all(work);
++  fs::create_directories(package);
++  fs::create_directories(data);
++
++  check("no game anywhere", mgr::FindGameFolder(package, data), "");
++  game(work / "assets/game_root");
++  check("in a folder above, under assets", mgr::FindGameFolder(package, data), work / "assets/game_root");
++  game(data / "game_root");
++  check("next to the program", mgr::FindGameFolder(package, data), data / "game_root");
++  fs::create_directories(package / "game_root/media");
++  check("a package without the game's program", mgr::FindGameFolder(package, data), data / "game_root");
++  game(package / "game_root");
++  check("in the package", mgr::FindGameFolder(package, data), package / "game_root");
++  check("a PC has no package", mgr::FindGameFolder({}, data), data / "game_root");
++  check("only the package", mgr::FindGameFolder(package, {}), package / "game_root");
++  check("neither", mgr::FindGameFolder({}, {}), "");
++
++  fs::remove_all(work);
++  std::printf("%d failed\n", failures);
++  return failures != 0;
 +}
 diff --git a/app/tests/test_mgr_ps4_pad.cpp b/app/tests/test_mgr_ps4_pad.cpp
 new file mode 100644
@@ -11828,6 +11976,30 @@ index f68a784..06d8857 100644
    }
    if (!file_system_->RegisterDevice(std::move(device))) {
      REXSYS_ERROR("Runtime::SetupVfs: Failed to register host path device");
+diff --git a/sdk/src/system/user_module.cpp b/sdk/src/system/user_module.cpp
+index 171546f..952b16c 100644
+--- a/sdk/src/system/user_module.cpp
++++ b/sdk/src/system/user_module.cpp
+@@ -62,14 +62,12 @@ X_STATUS UserModule::LoadFromFile(const std::string_view path) {
+   path_ = fs_entry->absolute_path();
+   name_ = rex::string::utf8_find_base_name_from_guest_path(path_);
+ 
+-  // If the FS supports mapping, map the file in and load from that.
++  // If the FS supports mapping, map the file in and load from that. mgr-ps4: a file that can't be mapped is read.
++  std::unique_ptr<memory::MappedMemory> mmap;
+   if (fs_entry->can_map()) {
+-    // Map.
+-    auto mmap = fs_entry->OpenMapped(memory::MappedMemory::Mode::kRead);
+-    if (!mmap) {
+-      return result;
+-    }
+-
++    mmap = fs_entry->OpenMapped(memory::MappedMemory::Mode::kRead);
++  }
++  if (mmap) {
+     // Load the module.
+     result = LoadFromMemory(mmap->data(), mmap->size());
+   } else {
 diff --git a/sdk/src/system/wait_report.cpp b/sdk/src/system/wait_report.cpp
 new file mode 100644
 index 0000000..17f275a

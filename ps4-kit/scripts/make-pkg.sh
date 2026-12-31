@@ -14,8 +14,10 @@
 #   CONTENT_ID  overrides the IV0000-<TITLE_ID>_00-<label> homebrew form
 #   NO_RIGHT_SPRX=1  leave out sce_sys/about/right.sprx
 #   PKGTOOL     another PkgTool command line. By default LibOrbisPkg built with the PlayGo sizing fix
-#               (scripts/build-pkgtool.sh) when it is there: the toolchain's stops past ~4 GB with
-#               "Playgo Chunk hash file was not allocated enough space".
+#               (scripts/build-pkgtool.sh) when it is there, or else a copy of the toolchain's with that one sum
+#               corrected (fix-pkgtool.py): its own stops at most big packages with "Playgo Chunk hash file was not
+#               allocated enough space".
+# A file in the stage may be a link: the package gets what it leads to, without a copy on the way.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OPENORBIS="${OPENORBIS:-/opt/pacbrew/ps4/openorbis}"
@@ -31,10 +33,11 @@ export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 [ -f "$STAGE/sce_sys/icon0.png" ] || { echo "missing $STAGE/sce_sys/icon0.png" >&2; exit 1; }
 
 if [ -z "${PKGTOOL:-}" ]; then
-    PKGTOOL="$TOOLS/PkgTool.Core"
     if [ -x "$PSB/tools/pkgtool-fixed/PkgTool.Core" ] && [ -x "$PSB/tools/dotnet/dotnet" ]; then
         export DOTNET_ROOT="$PSB/tools/dotnet"
         PKGTOOL="$PSB/tools/pkgtool-fixed/PkgTool.Core"
+    else
+        PKGTOOL="$(python3 "$HERE/fix-pkgtool.py" "$TOOLS/pkgtool" "$PSB/tools/pkgtool-big")"
     fi
 fi
 read -r -a PKGTOOL <<< "$PKGTOOL"
@@ -93,7 +96,7 @@ set_entry VERSION Utf8 8 "$VERSION"
 
 rm -f "$STAGE/pkg.gp4"
 ( cd "$STAGE" && "$TOOLS/create-gp4" -out pkg.gp4 --content-id="$CONTENT_ID" --path . ) >/dev/null
-python3 "$HERE/gp4-fix-dirs.py" "$STAGE/pkg.gp4" >&2  # folders create-gp4 drops (same name twice)
+python3 "$HERE/gp4-fix-dirs.py" "$STAGE/pkg.gp4" >&2  # folders create-gp4 drops (same name twice), links
 mkdir -p "$OUT"
 ( cd "$STAGE" && "${PKGTOOL[@]}" pkg_build pkg.gp4 "$OUT" ) >/dev/null
 rm -f "$STAGE/pkg.gp4"

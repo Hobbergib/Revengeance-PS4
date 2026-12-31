@@ -102,6 +102,22 @@ table; then for each range u64 offset in the patched file, u64 length, u64 place
 don't overlap. `app/tests/run_mgr_file_changes_test.sh` has the tests; built with `KEEP=<program>`, it is also the
 reader that `READER=<program> python3 scripts/dumps/test_ps3_icons.py` checks the Python side against.
 
+### The game in the package
+
+`MGR_FULL=1` for `build-mgr.sh pkg` puts the whole game into the package:
+
+- `scripts/stage_game.py` lays it out as links, with the PS3's movies in place of the game's own, and
+  `gp4-fix-dirs.py` tells PkgTool where the links lead. Nothing is copied on the way.
+- The toolchain's PkgTool refuses most packages past a few GB, depending on the size of their pictures: 9 of 15 tries at 5,
+  7.5 and 20 GB. `ps4-kit/scripts/fix-pkgtool.py` corrects the sum behind it in a copy.
+- The port looks in `/app0/game_root` before `/data/MGR` (`app/mgr_src/mgr_game_folder.h`). It keeps the list of the game's
+  files in `/data/MGR/cache` (`vfs_path_index`), because the package can't be written. If the system can't map
+  `default.xex` from there, it is read (`user_module.cpp`).
+- `/data/MGR/overlay` and the package's `patches/` still go on top.
+
+`python3 scripts/test_full_package.py` builds, unpacks and compares such a package from a made-up game.
+`app/tests/test_mgr_game_folder.cpp` checks where the port looks.
+
 ## Code generation
 
 `scripts/build-mgr.sh codegen` (the optimised flavour, the default) gives the generator
@@ -170,10 +186,11 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
 The results hold game data or its file names: keep them out of git.
 
 **Movies**, compared on one pair of dumps: 40 are in both versions, with the same length, frame rate, video format and
-sound layout. The PS3's are 1280x720 at about three times the bit rate, the Xbox 360's 1024x576. Only the title screen's
-logo has another shape (1024x320, not 1024x360) and is no larger, so `ps3_movies.py` leaves it out. Whether this port
-plays the PS3's on a console is **not tested yet**. mgr-ps5 plays 1920x1080 ones in the same game: it adds memory from
-the system heap when the movie object's own heap is too small, because the game otherwise skips the movie.
+sound layout. The PS3's are 1280x720 at about three times the bit rate, the Xbox 360's 1024x576. Only the title
+screen's logo has another shape (1024x320, not 1024x360) and is no larger, so `ps3_movies.py` leaves it out. On a PS4,
+`v00.15` found the 39 others; flicker or grain that was seen in cutscenes there isn't explained yet. mgr-ps5 plays
+1920x1080 ones in the same game: it adds memory from the system heap when the movie object's own heap is too small,
+because the game otherwise skips the movie.
 
 If this port needs that too, this is the code, found in the generated C++ of the supported `default.xex`:
 
@@ -271,7 +288,7 @@ v00.01 to v00.09 are [MGR-PS4](https://github.com/iHaiDeeZ/MGR-PS4)'s. Revengean
 | v00.07 | The rebuilt generator, the PS4's bare macro forms, the unfused multiply-adds: heavy play 47-49 fps at 1080p (game thread 16-21 ms a frame, against 33-35 in v00.05), up to 60 elsewhere |
 | v00.08 | The `[waits]` report, the `[movie]` line on scatter reads, the PC's census counters off (an atomic add per kernel call on one shared counter) |
 | v00.09 | The clock on the TSC: the game ran too fast and the story movies stalled (below) |
-| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. The PS3's button pictures and movies, with a DualShock 4 and a touch pad icon drawn for this port, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Deleting a save works. The company logos can be skipped (`mgr_skip_logos`). Tried on the PC only, with the real game; those two patches aren't used there |
+| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. The PS3's button pictures and movies, with a DualShock 4 and a touch pad icon drawn for this port, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Deleting a save works. The company logos can be skipped (`mgr_skip_logos`). Since v00.15 it runs on a PS4, past Metal Gear RAY and into chapter 2 without error lines: 43.6 fps at RAY (render thread 20.8 ms a frame, 2116 draws), 39 to 40 in a codec call, down to 19.8 when slicing in Blade Mode (50.6 ms, 16.7 of them the render thread's). Since v00.16 the game can be in the package |
 
 ### The clock (v00.09)
 
@@ -311,23 +328,19 @@ resolution), change one thing, measure again. In this order:
    console before it). `0036` lets the GPU draw with all 8 of its render backends instead of 4, which matters most at
    1080p; its author hadn't tried it on a console. `mgr_gpu_all_backends = false` turns `0036` off.
 4. **PS4 Pro:** nothing uses its extra speed yet. Needs someone with a Pro to try it.
-5. **Stops of 0.2 to 0.35 s where a new area loads**, for example at the door after the first fight in chapter 1 (224 ms
-   on the PC). The cause isn't known. The time is on the game's thread, 30 to 55 MB are read around it, and no save is
-   near. Loading a save from the title gives it too (268 ms). mgr-ps5 logged stops of 280 to 360 ms too, at least one
-   from replacing the save's file on a slow drive. `perf` on the PC (`cycles:u` with `--switch-events` needs no admin
-   rights) would show whether the game's thread works or waits there.
+5. **Stops of 0.2 to 0.35 s where a new area loads**, for example at the door after the first fight in chapter 1 (224
+   ms on the PC). The cause isn't known. A door in chapter 2 took 831 ms on the PS4. The time is on the game's thread,
+   30 to 55 MB are read around it, and no save is near. Loading a save from the title gives it too (268 ms). mgr-ps5
+   logged stops of 280 to 360 ms too, at least one from replacing the save's file on a slow drive. `perf` on the PC
+   (`cycles:u` with `--switch-events` needs no admin rights) would show whether the game's thread works or waits there.
 
 Once the port is tested and stable: **a builder with a window**, for Windows and Linux. You pick your game files, tick
 the optional parts (the PS3's buttons and movies) and get **one package with everything in it**: no loose files to
 copy, and deleting the app on the home screen removes the game too. It would run the same scripts; the build needs
 Ubuntu 24.04, so on Windows through WSL 2.
 
-For the one package, the game goes to `/app0/game_root` and the PS3's movies replace the Xbox 360's there. The
-toolchain's own `PkgTool` made packages of 5, 7.5 and 20 GB from empty test files (4.5 minutes for the 20), so
-ps4-kit's note about a stop past 4 GB doesn't hold here. Still to do: the port looks for the game in the package
-first, `build-mgr.sh pkg` puts it there, and a console has to show that installing works and that reading from the
-package is as fast as from `/data/MGR`. Saves, settings and logs stay in `/data/MGR`. Whoever builds it must not share
-it: it holds the game.
+The one package is there (`MGR_FULL=1`, see "The game in the package"). A console has to show that it installs, and that
+reading from it is as fast as from `/data/MGR`.
 
 Looked at and left out: lower shadow and effect quality or presets (they save GPU time, and the GPU isn't the limit),
 and compiling shaders at build time, caching pipelines and preparing them at start (already there).

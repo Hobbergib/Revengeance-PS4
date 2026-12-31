@@ -82,10 +82,10 @@ The normal package:
 
 ```bash
 bash scripts/build-mgr.sh app
-MGR_VERSION=00.15 bash scripts/build-mgr.sh pkg
+MGR_VERSION=00.16 bash scripts/build-mgr.sh pkg
 ```
 
-It is `out/MGR-v00.15.pkg`, and `pkg` must say "with the PS3 icons". The logs are in `~/mgr-build/logs`. The first `app`
+It is `out/MGR-v00.16.pkg`, and `pkg` must say "with the PS3 icons". The logs are in `~/mgr-build/logs`. The first `app`
 compiles the whole game and takes long: run it in the background. After an earlier build it compiles only what changed.
 
 Then the PC version for step 6, in the background. It is the same port as a Linux program, and compiles the whole game
@@ -99,10 +99,10 @@ Last the package with LTO, also in the background and also the whole game again.
 
 ```bash
 MGR_LTO=1 bash scripts/build-mgr.sh app
-MGR_LTO=1 MGR_VERSION=00.15 bash scripts/build-mgr.sh pkg
+MGR_LTO=1 MGR_VERSION=00.16 bash scripts/build-mgr.sh pkg
 ```
 
-It is `out/MGR-v00.15-lto.pkg`. **Don't wait for it:** go on with the next steps and part A of the PS4 test. If it or
+It is `out/MGR-v00.16-lto.pkg`. **Don't wait for it:** go on with the next steps and part A of the PS4 test. If it or
 the PC version fails, for example for lack of memory, report it and go on with the normal package.
 
 ### 5. Prepare the PS3 movies
@@ -208,12 +208,12 @@ upload. The game goes there once (7.3 GB).
 
 ```bash
 python3 scripts/upload-data.py ~/mgr-build/game --host PS4_IP
-curl --ftp-create-dirs -T out/MGR-v00.15.pkg ftp://PS4_IP:2121/data/pkg/
+curl --ftp-create-dirs -T out/MGR-v00.16.pkg ftp://PS4_IP:2121/data/pkg/
 ```
 
 The game's upload can run while the packages build.
 
-The owner installs `MGR-v00.15.pkg` with GoldHEN's Package Installer, starts it and checks:
+The owner installs `MGR-v00.16.pkg` with GoldHEN's Package Installer, starts it and checks:
 
 - Does it start, and does the first movie of a new game play to its end?
 - Are the buttons PlayStation's, in the menus and in the game (the quick-time events, Blade Mode)? Does the controller
@@ -229,15 +229,15 @@ The owner installs `MGR-v00.15.pkg` with GoldHEN's Package Installer, starts it 
 
 ### B. Is it a locked 60?
 
-This needs both packages: send `out/MGR-v00.15-lto.pkg` the same way. The log measures by itself: a `[pace]` line every
+This needs both packages: send `out/MGR-v00.16-lto.pkg` the same way. The log measures by itself: a `[pace]` line every
 10 seconds. The owner plays the same fight four times, a big one, for two minutes each:
 
 | Round | Package | Resolution |
 |---|---|---|
-| 1 | `MGR-v00.15.pkg` | 720 |
-| 2 | `MGR-v00.15.pkg` | 1080 |
-| 3 | `MGR-v00.15-lto.pkg` | 1080 |
-| 4 | `MGR-v00.15-lto.pkg` | 720 |
+| 1 | `MGR-v00.16.pkg` | 720 |
+| 2 | `MGR-v00.16.pkg` | 1080 |
+| 3 | `MGR-v00.16-lto.pkg` | 1080 |
+| 4 | `MGR-v00.16-lto.pkg` | 720 |
 
 - For the resolution, close the game, get `/data/MGR/mgr.toml`, set both `sa2_render_height_` lines (take the `#` away
   for 1080, put it back for 720), send it back and start the game.
@@ -257,7 +257,7 @@ fine.
 
 Last, for the slowest 720 round: set `mgr_profile_button = true` in `mgr.toml`, start the game, and hold the touch pad
 in the same fight (it doesn't open the codec then). Get the profile from `/data/MGR/profiles/` and name its functions
-with `python3 ~/ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/v00.15.elf PROFILE_FILE` (`v00.15-lto.elf` for the LTO
+with `python3 ~/ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/v00.16.elf PROFILE_FILE` (`v00.16-lto.elf` for the LTO
 package). Report the busiest threads and their functions. Then set it back to `false`.
 
 ### C. The PS3's movies
@@ -277,8 +277,29 @@ python3 scripts/upload-data.py ~/mgr-build/ps3-movies --host PS4_IP --dest /data
 
 To go back, delete `/data/MGR/overlay` on the PS4: the Xbox 360's movies are still there.
 
+### D. One package with everything
+
+The same port with the game inside, so nothing has to be copied to `/data/MGR`. Nobody has tried it on a console yet.
+First without the PS3's movies (7.5 GB; those in `/data/MGR/overlay` are used all the same):
+
+```bash
+MGR_FULL=1 MGR_MOVIES=none MGR_VERSION=00.16 bash scripts/build-mgr.sh pkg
+curl -T out/MGR-v00.16-full.pkg ftp://PS4_IP:2121/data/pkg/
+```
+
+It must say "with the game (7.3 GB)" or close to it. Ask whether the PS4 has 16 GB free. The owner installs it over the
+normal package. **Delete nothing in `/data/MGR`.**
+
+- Does it install and start? The log must say `mounted '/app0/game_root'`. If it says `/data/MGR/game_root`, the game in the
+  package wasn't found.
+- Load the same save as with the normal package, and go through the same door. Report the longest frame of the `[pace]`
+  lines and the `[io]` lines around both, for both packages.
+
+Then delete the package file from `/data/pkg`. If it doesn't install or start, report the PS4's error code, and
+install the normal package again.
+
 ### Report
 
-Add to `report7.md`: the answers of A and C, the four rounds of B as a table, and from the newest log the `[patch]`,
+Add to `report7.md`: the answers of A, C and D, the four rounds of B as a table, and from the newest log the `[patch]`,
 `[overlay]`, `[movie]`, `[clock]` and error lines. If something doesn't start, get `/data/MGR/boot-trace.log` and
 `/data/MGR/crash.log` too.
