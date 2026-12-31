@@ -66,6 +66,18 @@ class Build:
         subprocess.run([TOOLS / "PkgTool.Core", "pkg_extract", package, out], env=self.env, check=True, stdout=subprocess.DEVNULL)
         return files(out / "uroot" if (out / "uroot").is_dir() else out)
 
+    def picture(self, package, name):
+        """icon0.png, pic0.png or pic1.png as the PS4 gets it; None: there is none."""
+        package, out = self.repo / "out" / package, self.home / "picture"
+        listed = subprocess.run([TOOLS / "PkgTool.Core", "pkg_listentries", package], env=self.env, check=True,
+                                capture_output=True, text=True).stdout
+        for line in listed.splitlines():
+            if name.upper().replace(".", "_") in line.split():
+                subprocess.run([TOOLS / "PkgTool.Core", "pkg_extractentry", package, line.split()[3], out],
+                               env=self.env, check=True, stdout=subprocess.DEVNULL)
+                return out.read_bytes()
+        return None
+
 
 def the_game_is_in_the_package(b):
     code, said = b.pkg(MGR_FULL="1")
@@ -98,6 +110,22 @@ def without_it_the_package_stays_small(b):
     code, said = b.pkg()
     assert code == 0 and "with the game" not in said, said
     assert not [n for n in b.unpack("MGR-v01.23.pkg") if n.startswith("game_root")]
+
+
+def the_ps3s_pictures_are_in_the_package(b):
+    pictures = {n: write(b.home / "mgr-build/pictures" / n, 300_000 + i).read_bytes()
+                for i, n in enumerate(("icon0.png", "pic0.png", "pic1.png"))}
+    code, said = b.pkg()
+    assert code == 0 and "with your own pictures" in said and "don't publish" in said, said
+    for name, data in pictures.items():
+        assert b.picture("MGR-v01.23.pkg", name) == data, name
+    for name in ("icon0.png", "pic1.png"):
+        (b.home / "mgr-build/pictures" / name).unlink()
+    code, said = b.pkg()
+    assert code == 0, said
+    assert b.picture("MGR-v01.23.pkg", "pic0.png") == pictures["pic0.png"]
+    assert b.picture("MGR-v01.23.pkg", "pic1.png") is None
+    assert b.picture("MGR-v01.23.pkg", "icon0.png") not in (None, pictures["icon0.png"])  # the game's cover
 
 
 def a_game_that_isnt_whole_is_refused(b):
@@ -166,8 +194,8 @@ def another_tool_is_left_alone(b):
 def main():
     failed = 0
     for test in (the_game_is_in_the_package, the_ps3s_movies_replace_the_games, without_it_the_package_stays_small,
-                 a_game_that_isnt_whole_is_refused, an_old_kit_is_refused, a_full_disk_is_told_before,
-                 big_packages_are_not_refused, another_tool_is_left_alone):
+                 the_ps3s_pictures_are_in_the_package, a_game_that_isnt_whole_is_refused, an_old_kit_is_refused,
+                 a_full_disk_is_told_before, big_packages_are_not_refused, another_tool_is_left_alone):
         with tempfile.TemporaryDirectory(prefix="mgr-full-") as tmp:
             try:
                 test(Build(Path(tmp)))

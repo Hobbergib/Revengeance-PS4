@@ -36,7 +36,7 @@ console.
    ```
 
 3. If you have the PS3 version, make its button pictures ready (see
-   [below](#the-ps3s-buttons-and-movies)).
+   [below](#the-ps3s-buttons-movies-and-pictures)).
 
 4. Build, from this repository's folder:
 
@@ -45,12 +45,12 @@ console.
    bash scripts/build-mgr.sh codegen
    bash scripts/build-mgr.sh shaders
    bash scripts/build-mgr.sh app
-   MGR_VERSION=00.16 bash scripts/build-mgr.sh pkg
+   MGR_VERSION=00.17 bash scripts/build-mgr.sh pkg
    ```
 
    `host` builds the code generator and the shader translator, `codegen` writes the game's C++ from your
    `default.xex`, `shaders` translates the shaders of your `data000.cpk`, `app` compiles the eboot (about 1.5 GB of
-   RAM per compile job) and `pkg` makes **`out/MGR-v00.16.pkg`** (title ID `MGRR00001`, about 115 MB: the game's
+   RAM per compile job) and `pkg` makes **`out/MGR-v00.17.pkg`** (title ID `MGRR00001`, about 115 MB: the game's
    files aren't in it, but for the button pictures if you made them).
 
    To have the game in the package too, see [One package with everything](#one-package-with-everything): then skip step 5.
@@ -92,10 +92,10 @@ In it, run the same commands without `sudo`. `docker start -ai mgr-build` opens 
 
 </details>
 
-## The PS3's buttons and movies
+## The PS3's buttons, movies and pictures
 
 The Xbox 360 version shows Xbox buttons. If you own the PS3 version too, take its button pictures and movies from your
-own copy, extracted to a folder (the one with `PS3_GAME` in it). Both tools only read your two copies. What they make
+own copy, extracted to a folder (the one with `PS3_GAME` in it). The tools only read your copies. What they make
 is from the game: keep it for your own console.
 
 **Button pictures** go into the package. Run this before `build-mgr.sh pkg`:
@@ -122,6 +122,15 @@ python3 scripts/upload-data.py ~/mgr-build/ps3-movies --host YOUR_PS4_IP --dest 
 
 Add `--only ev0000` to the first command to try a single movie. To go back, delete `/data/MGR/overlay`.
 
+**The home screen's picture** goes into the package too. The PS4 then shows it behind the game on the home screen, and
+while the game starts:
+
+```bash
+python3 scripts/dumps/ps3_pictures.py --ps3 "/path/to/your PS3 folder" --out ~/mgr-build/pictures
+```
+
+Add `--icon LEFT,TOP,SIZE` to cut a square out of it for the icon, for example `--icon 420,0,1080` for its middle.
+
 ## One package with everything
 
 With `MGR_FULL=1` the whole game goes into the package, and the PS3's movies in place of the Xbox 360's if you made them
@@ -129,11 +138,11 @@ With `MGR_FULL=1` the whole game goes into the package, and the PS3's movies in 
 game too. Your saves and settings stay in `/data/MGR`.
 
 ```bash
-MGR_FULL=1 MGR_VERSION=00.16 bash scripts/build-mgr.sh pkg
+MGR_FULL=1 MGR_VERSION=00.17 bash scripts/build-mgr.sh pkg
 ```
 
-It makes `out/MGR-v00.16-full.pkg`: about 7.5 GB, and with the PS3's movies about 20. **It hasn't been tried on a console
-yet.** Good to know:
+It makes `out/MGR-v00.17-full.pkg`: about 8 GB, and with the PS3's movies about 23. The game loads as fast from
+there as from `/data/MGR`. Good to know:
 
 - The PC needs that much free space. The PS4 needs it twice if you copy the package to it first: delete the copy after
   the installation. A USB drive with it has to be exFAT.
@@ -155,4 +164,4 @@ Everything sits in **`/data/MGR/`**:
 - `cache/`, `pipeline_list.bin`: the game folder's index and the Vulkan pipeline caches
 - `shader_capture/`: shaders the game made that the build didn't have (attach them to a report: they go into the
   next build)
-- `profiles/`: the CPU profiles
+- `profiles/`: the CPU profiles of this session, `profiles-1/` and so on: of earlier ones (`mgr_profile`, for developers)

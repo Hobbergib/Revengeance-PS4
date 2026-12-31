@@ -10,8 +10,8 @@ and compiled for the PS4. It isn't an emulator.
 - **A locked 60 fps:** the goal, at 720p first and at 1080p if the PS4 can hold it.
 - **Nothing on top:** no extra menu, no overlay, no upscaler.
 
-> **Where it stands:** `v00.15` plays on a PS4, past Metal Gear RAY and into chapter 2 without errors. It isn't at 60 yet:
-> about 40 fps in heavy scenes, and down to 20 when you slice in Blade Mode.
+> **Where it stands:** it plays on a PS4 (`v00.16`), past Metal Gear RAY and into chapter 2 without errors. It isn't at
+> 60 yet: about 40 fps in heavy scenes, and down to 20 when you slice in Blade Mode.
 
 ## Build it
 

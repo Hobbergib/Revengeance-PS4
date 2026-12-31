@@ -32,6 +32,7 @@ git -C "$REPO" switch main
 git -C "$REPO" pull
 python3 "$REPO/scripts/dumps/test_ps3_icons.py"
 python3 "$REPO/scripts/dumps/test_ps3_movies.py"
+python3 "$REPO/scripts/dumps/test_ps3_pictures.py"
 ```
 
 ### 2. Set up the build
@@ -63,6 +64,16 @@ and layouts", and write one file of about 15 MB, `~/mgr-build/patches/media/data
 "stays as it is" with its reason, and any note about a picture of `art/` or an icon: `v00.14` added a DualShock 4
 and a touch pad to the PS3's pictures and touched up five icons. The next step puts the file into the package.
 
+Then the PS3's home screen picture, for the PS4's home screen and for the start of the game:
+
+```bash
+python3 scripts/dumps/ps3_pictures.py --ps3 "$PS3" --out ~/mgr-build/pictures
+```
+
+Look at `~/mgr-build/pictures/pic1.png`, choose a square of at least 512 pixels that makes a good icon (the person or the
+title whole, nothing cut off), and run it again with `--icon LEFT,TOP,SIZE`. Show the owner `icon0.png` next to the icon
+so far, `~/mgr-build/src/mgr-nx-deko/app/icon_mgr.jpg`, and let them choose. Without `--icon` that one stays.
+
 ### 4. Build both packages
 
 `sha1sum ~/mgr-build/game/default.xex` must say `2dffd4d46e727d4a64c331d54251c4d9a0a26edf`. If not, don't build: report
@@ -82,11 +93,12 @@ The normal package:
 
 ```bash
 bash scripts/build-mgr.sh app
-MGR_VERSION=00.16 bash scripts/build-mgr.sh pkg
+MGR_VERSION=00.17 bash scripts/build-mgr.sh pkg
 ```
 
-It is `out/MGR-v00.16.pkg`, and `pkg` must say "with the PS3 icons". The logs are in `~/mgr-build/logs`. The first `app`
-compiles the whole game and takes long: run it in the background. After an earlier build it compiles only what changed.
+It is `out/MGR-v00.17.pkg`, and `pkg` must say "with the PS3 icons" and "with your own pictures". The logs are in
+`~/mgr-build/logs`. The first `app` compiles the whole game and takes long: run it in the background. After an earlier
+build it compiles only what changed.
 
 Then the PC version for step 6, in the background. It is the same port as a Linux program, and compiles the whole game
 once more, in a folder of its own:
@@ -99,10 +111,10 @@ Last the package with LTO, also in the background and also the whole game again.
 
 ```bash
 MGR_LTO=1 bash scripts/build-mgr.sh app
-MGR_LTO=1 MGR_VERSION=00.16 bash scripts/build-mgr.sh pkg
+MGR_LTO=1 MGR_VERSION=00.17 bash scripts/build-mgr.sh pkg
 ```
 
-It is `out/MGR-v00.16-lto.pkg`. **Don't wait for it:** go on with the next steps and part A of the PS4 test. If it or
+It is `out/MGR-v00.17-lto.pkg`. **Don't wait for it:** go on with the next steps and part A of the PS4 test. If it or
 the PC version fails, for example for lack of memory, report it and go on with the normal package.
 
 ### 5. Prepare the PS3 movies
@@ -208,13 +220,15 @@ upload. The game goes there once (7.3 GB).
 
 ```bash
 python3 scripts/upload-data.py ~/mgr-build/game --host PS4_IP
-curl --ftp-create-dirs -T out/MGR-v00.16.pkg ftp://PS4_IP:2121/data/pkg/
+curl --ftp-create-dirs -T out/MGR-v00.17.pkg ftp://PS4_IP:2121/data/pkg/
 ```
 
 The game's upload can run while the packages build.
 
-The owner installs `MGR-v00.16.pkg` with GoldHEN's Package Installer, starts it and checks:
+The owner installs `MGR-v00.17.pkg` with GoldHEN's Package Installer, starts it and checks:
 
+- Does the PS4 show the PS3's picture behind the game on the home screen, and while the game starts? How long is the
+  screen black between that picture and the first thing the game shows?
 - Does it start, and does the first movie of a new game play to its end?
 - Are the buttons PlayStation's, in the menus and in the game (the quick-time events, Blade Mode)? Does the controller
   screen in the options look right: a DualShock 4, every label in its place, nothing missing?
@@ -223,21 +237,21 @@ The owner installs `MGR-v00.16.pkg` with GoldHEN's Package Installer, starts it 
 - Does L3 + R3 start Ripper Mode?
 - Does saving, loading and deleting a save work, also after the next start?
 - With `mgr_skip_logos = true` in `/data/MGR/mgr.toml`, does it go to the title screen without the company logos?
-- Is the picture whole, in the menus and in the game? This version uses all 8 of the PS4's render backends, and nobody has
-  seen that on a console with this driver yet. If parts are missing, striped or flicker, or the screen stays black, set
-  `mgr_gpu_all_backends = false` in `/data/MGR/mgr.toml` and start again. Report whether that helps, and keep it so.
+- Is the picture whole, in the menus and in the game? It was with `v00.15` and `v00.16`, on a PS4 Slim. If parts
+  are missing, striped or flicker, or the screen stays black, set `mgr_gpu_all_backends = false` in
+  `/data/MGR/mgr.toml` and start again. Report whether that helps, and keep it so.
 
 ### B. Is it a locked 60?
 
-This needs both packages: send `out/MGR-v00.16-lto.pkg` the same way. The log measures by itself: a `[pace]` line every
+This needs both packages: send `out/MGR-v00.17-lto.pkg` the same way. The log measures by itself: a `[pace]` line every
 10 seconds. The owner plays the same fight four times, a big one, for two minutes each:
 
 | Round | Package | Resolution |
 |---|---|---|
-| 1 | `MGR-v00.16.pkg` | 720 |
-| 2 | `MGR-v00.16.pkg` | 1080 |
-| 3 | `MGR-v00.16-lto.pkg` | 1080 |
-| 4 | `MGR-v00.16-lto.pkg` | 720 |
+| 1 | `MGR-v00.17.pkg` | 720 |
+| 2 | `MGR-v00.17.pkg` | 1080 |
+| 3 | `MGR-v00.17-lto.pkg` | 1080 |
+| 4 | `MGR-v00.17-lto.pkg` | 720 |
 
 - For the resolution, close the game, get `/data/MGR/mgr.toml`, set both `sa2_render_height_` lines (take the `#` away
   for 1080, put it back for 720), send it back and start the game.
@@ -255,10 +269,23 @@ Then the render backends: the same fight at 1080 with `mgr_gpu_all_backends = fa
 package. The third time of the `[pace]` lines, the GPU's, is the one to compare. Take the line out again if all 8 were
 fine.
 
-Last, for the slowest 720 round: set `mgr_profile_button = true` in `mgr.toml`, start the game, and hold the touch pad
-in the same fight (it doesn't open the codec then). Get the profile from `/data/MGR/profiles/` and name its functions
-with `python3 ~/ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/v00.16.elf PROFILE_FILE` (`v00.16-lto.elf` for the LTO
-package). Report the busiest threads and their functions. Then set it back to `false`.
+### The CPU profile
+
+It shows which code is slow, and records by itself. Set `mgr_profile = true` in `mgr.toml` and let the owner play:
+Blade Mode with many pieces, a door that says "loading...", a big fight. Whenever the game freezes for more than 0.15 s,
+drops below 28 frames a second or waits for the render thread, it records up to 8 seconds, and "CPU profile running"
+shows at the top left. Nobody has to press anything.
+
+Get the whole folder `/data/MGR/profiles` (the next start moves it to `profiles-1`), and name the functions of each file
+with the program of the same package:
+
+```bash
+python3 ~/ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/v00.17.elf profiles/profile_*.txt
+```
+
+It is `v00.17-full.elf` or `v00.17-lto.elf` for those packages. The first line of a file says why it was recorded, and the
+log has a `[profile]` line for each. Then take the setting out again. The game stutters a little while it records, so
+don't compare speeds from the same session.
 
 ### C. The PS3's movies
 
@@ -279,21 +306,22 @@ To go back, delete `/data/MGR/overlay` on the PS4: the Xbox 360's movies are sti
 
 ### D. One package with everything
 
-The same port with the game inside, so nothing has to be copied to `/data/MGR`. Nobody has tried it on a console yet.
-First without the PS3's movies (7.5 GB; those in `/data/MGR/overlay` are used all the same):
+The same port with the game inside, so nothing has to be copied to `/data/MGR`. `v00.16` installed and ran this way, with
+the same loading times. Without the PS3's movies it has about 8 GB (those in `/data/MGR/overlay` are used all the same):
 
 ```bash
-MGR_FULL=1 MGR_MOVIES=none MGR_VERSION=00.16 bash scripts/build-mgr.sh pkg
-curl -T out/MGR-v00.16-full.pkg ftp://PS4_IP:2121/data/pkg/
+MGR_FULL=1 MGR_MOVIES=none MGR_VERSION=00.17 bash scripts/build-mgr.sh pkg
+curl -T out/MGR-v00.17-full.pkg ftp://PS4_IP:2121/data/pkg/
 ```
 
-It must say "with the game (7.3 GB)" or close to it. Ask whether the PS4 has 16 GB free. The owner installs it over the
+Without `MGR_MOVIES=none` they are in it too, and it has about 23 GB. The PC needs that much free space, and the PS4 twice
+as much until the package file is deleted: ask the owner first.
+
+It must say "with the game (7.8 GB)" or close to it, and the PS4 needs 16 GB free. The owner installs it over the
 normal package. **Delete nothing in `/data/MGR`.**
 
-- Does it install and start? The log must say `mounted '/app0/game_root'`. If it says `/data/MGR/game_root`, the game in the
-  package wasn't found.
-- Load the same save as with the normal package, and go through the same door. Report the longest frame of the `[pace]`
-  lines and the `[io]` lines around both, for both packages.
+Does it install and start? The log must say `mounted '/app0/game_root'`. If it says `/data/MGR/game_root`, the game in
+the package wasn't found.
 
 Then delete the package file from `/data/pkg`. If it doesn't install or start, report the PS4's error code, and
 install the normal package again.

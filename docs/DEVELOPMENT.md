@@ -63,14 +63,14 @@ assembly, fault decoding, NEON) is carried over.
 | `threading_posix.cpp` (PS4 branches) | `pthread_suspend_np`/`pthread_resume_np` for suspension; user APCs queued for alertable points (no signals: they froze earlier ports inside libkernel waits); thread stacks from direct memory (`ps4_stack`, a 16 KB guard page under each, a pool of 8); no robust mutexes |
 | `sdk/src/core/clock_posix.cpp` (PS4 branch) | host ticks = the TSC (`sceKernelGetTscFrequency` + `rdtsc`) |
 | `sdk/src/audio/ps4/ps4_audio_system.cpp` | one `sceAudioOut` port, 48 kHz float stereo, 256-sample grain (one 360 audio frame), paced by the blocking output; 5.1 folded with the SDK's `StereoFold`; `audio_mute` |
-| `sdk/src/input/ps4/ps4_input_driver.cpp` | DS4 through `scePad`, slot n = the n-th signed-in user; Options is Start, pressing the touch pad Back (not with `mgr_profile_button`, which uses it); Share can't be read, the console keeps it; rumble; the SDL driver's keystroke logic |
+| `sdk/src/input/ps4/ps4_input_driver.cpp` | DS4 through `scePad`, slot n = the n-th signed-in user; Options is Start, pressing the touch pad Back; Share can't be read, the console keeps it; rumble; the SDL driver's keystroke logic |
 | `sdk/include/rex/ui/ps4_imgui_input.h` | the DS4 for the SDK's ImGui (Cross accepts, Circle goes back); the game gets a neutral pad while a window has the navigation focus. No window of this port takes it |
 | `sdk/src/filesystem/file_patch.{h,cpp}`, `devices/host_path_*.cpp` | the user's PS3 movies and icons in front of the game's own files (["Changed files"](#changed-files)); on every platform |
 | `sdk/src/filesystem/entry.cpp` | a file the game marks for deletion goes with its last close (`Entry::SetForDeletion`): that is how it deletes a save, and upstream only kept the mark; on every platform |
 | `sdk/src/ui/window_ps4.cpp`, `windowed_app_context_ps4.cpp`, `windowed_app_main_ps4.cpp`, `include/rex/ui/surface_ps4.h` | a 1920x1080 VideoOut window, always focused; the UI loop on a condition variable; `main` leaves through `exit()` |
 | `sdk/cmake/rexglue_ps4.cmake` | the runtime linked whole-archive, the PS4 system libraries (ScePad, SceUserService, SceAudioOut) |
 | `sdk/src/system/wait_report.cpp` | the `[waits]` and `[clock]` report (below) |
-| `app/mgr_src/mgr_ps4.cpp`, `mgr_ps4_dev.{h,cpp}` | the data folder; the developers' frame counter and profile button, which don't exist unless `mgr.toml` asks for them. The port has no menu. `app/tests/run_mgr_ps4_pad_test.sh` runs the real pad driver and this on the PC with a simulated pad |
+| `app/mgr_src/mgr_ps4.cpp`, `mgr_ps4_dev.{h,cpp}` | the data folder; the developers' frame counter and CPU profile, which don't exist unless `mgr.toml` asks for them. The port has no menu. `app/tests/run_mgr_ps4_pad_test.sh` runs the real pad driver and this on the PC with a simulated pad |
 | `app/mgr_src/mgr_skip_logos.cpp` | `mgr_skip_logos`: tells the startup loop (`82BCCC70`) that the six logos are over, so only the loading is left. `82BC9040` loads them, `82BC9920` shows them. On the PC the title's movie opened after 3.2 s, not 26.4. On every platform. Test: `app/tests/test_mgr_skip_logos.cpp` |
 
 Link details: zstd's trace hooks are off (`ZSTD_TRACE=0`: create-fself refuses weak undefined symbols, so they would
@@ -117,6 +117,10 @@ reader that `READER=<program> python3 scripts/dumps/test_ps3_icons.py` checks th
 
 `python3 scripts/test_full_package.py` builds, unpacks and compares such a package from a made-up game.
 `app/tests/test_mgr_game_folder.cpp` checks where the port looks.
+
+**The pictures:** `build-mgr.sh pkg` takes `icon0.png`, `pic0.png` and `pic1.png` from `~/mgr-build/pictures`. The system
+shows its start-up picture until the app's first frame. Upstream's renderer showed a black one long before the game had
+something to show, so on the PS4 it now waits (`overlay_only.h`, test: `app/tests/test_mgr_overlay_only.cpp`).
 
 ## Code generation
 
@@ -181,6 +185,7 @@ full x86-64 conversion. `MGR_FLAVOR=classic` is the generator's own output with 
 - `ps3_movies.py` makes a folder with the PS3's movies under the Xbox 360's names, for `upload-data.py --dest
   /data/MGR/overlay`.
 - `ps3_icons.py` makes `data000.cpk.rxpatch` with the PS3's button pictures and layouts, for `build-mgr.sh pkg`.
+- `ps3_pictures.py` makes `pic0.png`, `pic1.png` and `icon0.png` from the PS3's `PIC1.PNG`, for `build-mgr.sh pkg`.
 - `test_*.py` check them on made-up data. `AGENT.md` and `docs/AGENT-BUILD.md` have the steps for a coding agent.
 
 The results hold game data or its file names: keep them out of git.
@@ -268,10 +273,13 @@ from [mgr-ps5](https://github.com/ChaosTheory1075/mgr-ps5) (GPL-3.0). No code of
   guest thread waiting 2 s or more.
 - `[clock]`: once, the host tick rate and what `clock_getres` says; every period, the guest time against real time
   (`1.000x` when right).
-- The CPU profile (`mgr_profile_button = true` in `mgr.toml`, then hold the touch pad, which is not Back then):
-  ps4-kit's burst profiler samples every thread for 8 s into `/data/MGR/profiles/profile_<n>.txt`, numbered per session
-  (each session's first overwrites `profile_1.txt`). `ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/vXX.YY.elf`
-  names the functions.
+- The CPU profile (`mgr_profile = true` in `mgr.toml`) records by itself (`app/mgr_src/mgr_auto_profile.h`): a frame that
+  takes more than 150 ms, from then until it ends; 8 s when the last 20 frames took more than 36 ms on average, or the
+  render thread more than 18 ms a frame. ps4-kit's burst profiler samples every thread into
+  `/data/MGR/profiles/profile_<n>.txt`; the next start moves the folder to `profiles-<n>`. `[profile]` in the log says
+  when and why. `ps4-kit/scripts/profile.py --elf ~/mgr-build/oelf/vXX.YY.elf` names the functions. Tests:
+  `app/tests/test_mgr_auto_profile.cpp` and the pad test. Up to v00.16 the touch pad had to be held for it, and nobody
+  ever got one that way.
 
 ## History
 
@@ -288,7 +296,7 @@ v00.01 to v00.09 are [MGR-PS4](https://github.com/iHaiDeeZ/MGR-PS4)'s. Revengean
 | v00.07 | The rebuilt generator, the PS4's bare macro forms, the unfused multiply-adds: heavy play 47-49 fps at 1080p (game thread 16-21 ms a frame, against 33-35 in v00.05), up to 60 elsewhere |
 | v00.08 | The `[waits]` report, the `[movie]` line on scatter reads, the PC's census counters off (an atomic add per kernel call on one shared counter) |
 | v00.09 | The clock on the TSC: the game ran too fast and the story movies stalled (below) |
-| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. The PS3's button pictures and movies, with a DualShock 4 and a touch pad icon drawn for this port, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Deleting a save works. The company logos can be skipped (`mgr_skip_logos`). Since v00.15 it runs on a PS4, past Metal Gear RAY and into chapter 2 without error lines: 43.6 fps at RAY (render thread 20.8 ms a frame, 2116 draws), 39 to 40 in a codec call, down to 19.8 when slicing in Blade Mode (50.6 ms, 16.7 of them the render thread's). Since v00.16 the game can be in the package |
+| next | No menu any more: L3+R3 is the game's Ripper Mode, and the menu took the pad from the game as soon as it opened; its settings are in `mgr.toml`. The PS3's button pictures and movies, with a DualShock 4 and a touch pad icon drawn for this port, the `[pace]` lines, LTO as a choice, the model data checks on other cores (`mgr_check_ahead`), FSR 1 off by default, the optimised codegen as the default, ps4-kit in this repository, with two newer Mesa patches (pipeline switches, all 8 render backends: `mgr_gpu_all_backends`). Deleting a save works. The company logos can be skipped (`mgr_skip_logos`). Since v00.15 it runs on a PS4, past Metal Gear RAY and into chapter 2 without error lines: 43.6 fps at RAY (render thread 20.8 ms a frame, 2116 draws), 39 to 40 in a codec call, down to 19.8 when slicing in Blade Mode (50.6 ms, 16.7 of them the render thread's). Since v00.16 the game can be in the package. Since v00.17 the CPU profile records by itself, and the package's start-up picture stays until the game's first frame |
 
 ### The clock (v00.09)
 
@@ -300,7 +308,7 @@ engine steps its world from that time. At 30 fps a cap on its steps a frame hid 
 at 50-60 fps the game ran up to twice as fast. The story movies (MPEG-1 video at 29.97 fps timed by that clock, two
 ADX tracks, 6 channels and mono, in real time) stalled and restarted, and a pause and resume put them back in step for
 a while. The PS4 now counts the TSC, as ps4-kit's `clock_gettime(CLOCK_MONOTONIC)` does, which also saves a system
-call per guest clock read. The fix hasn't been confirmed on a console yet: the `[clock]` lines will show `1.000x`.
+call per guest clock read. On a PS4, the `[clock]` lines of v00.15 and v00.16 show `1.000x`.
 
 ## The first profile
 
@@ -329,18 +337,19 @@ resolution), change one thing, measure again. In this order:
    1080p; its author hadn't tried it on a console. `mgr_gpu_all_backends = false` turns `0036` off.
 4. **PS4 Pro:** nothing uses its extra speed yet. Needs someone with a Pro to try it.
 5. **Stops of 0.2 to 0.35 s where a new area loads**, for example at the door after the first fight in chapter 1 (224
-   ms on the PC). The cause isn't known. A door in chapter 2 took 831 ms on the PS4. The time is on the game's thread,
-   30 to 55 MB are read around it, and no save is near. Loading a save from the title gives it too (268 ms). mgr-ps5
-   logged stops of 280 to 360 ms too, at least one from replacing the save's file on a slow drive. `perf` on the PC
-   (`cycles:u` with `--switch-events` needs no admin rights) would show whether the game's thread works or waits there.
+   ms on the PC). The cause isn't known. A door in chapter 2 took 831 ms on the PS4, both with the game in `/data/MGR`
+   and in the package, so it's probably work and not reading. The time is on the game's thread, 30 to 55 MB are read
+   around it, and no save is near. Loading a save from the title gives it too (268 ms). mgr-ps5
+   logged stops of 280 to 360 ms too, at least one from replacing the save's file on a slow drive. `mgr_profile`
+   records these stops: the next step is to read one from the PS4.
 
 Once the port is tested and stable: **a builder with a window**, for Windows and Linux. You pick your game files, tick
 the optional parts (the PS3's buttons and movies) and get **one package with everything in it**: no loose files to
 copy, and deleting the app on the home screen removes the game too. It would run the same scripts; the build needs
 Ubuntu 24.04, so on Windows through WSL 2.
 
-The one package is there (`MGR_FULL=1`, see "The game in the package"). A console has to show that it installs, and that
-reading from it is as fast as from `/data/MGR`.
+The one package is there (`MGR_FULL=1`, see "The game in the package"): `v00.16` installed and ran from it on a PS4, with
+the same loading times as from `/data/MGR` (a save: 1.83 and 1.84 s, a door: 0.83 s).
 
 Looked at and left out: lower shadow and effect quality or presets (they save GPU time, and the GPU isn't the limit),
 and compiling shaders at build time, caching pipelines and preparing them at start (already there).

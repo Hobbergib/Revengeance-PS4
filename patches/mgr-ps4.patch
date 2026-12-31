@@ -102,6 +102,100 @@ index f7c3be9..209b496 100644
  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
      target_compile_options(sa2 PRIVATE -ffp-contract=off -fno-strict-aliasing)
  endif()
+diff --git a/app/mgr_src/mgr_auto_profile.h b/app/mgr_src/mgr_auto_profile.h
+new file mode 100644
+index 0000000..449dbda
+--- /dev/null
++++ b/app/mgr_src/mgr_auto_profile.h
+@@ -0,0 +1,88 @@
++#pragma once
++// When the developers' CPU profile (mgr_profile) records: by itself, at what the [pace] lines show to be slow, so nobody
++// has to press a button in the middle of a fight. mgr_ps4_dev.cpp starts and stops the recordings.
++
++#include <algorithm>
++#include <cstdio>
++#include <string>
++
++#include "renut_engine/perf/frame_stats.h"
++
++namespace mgr {
++
++class AutoProfile {
++ public:
++  static constexpr double kSeconds = 8.0;       // the longest recording
++  static constexpr double kFrozenMs = 150.0;    // the frame has taken this long already: recorded until it ends
++  static constexpr double kSlowMs = 36.0;       // slower than the game's own 30 fps cutscenes
++  static constexpr double kRenderMs = 18.0;     // the render thread alone takes more than a refresh
++  static constexpr double kPauseSeconds = 30.0;  // between two recordings of the same kind that isn't a freeze
++  // A session's most recordings of each kind: the loading at the start must not use up the fight's.
++  static constexpr int kMostFrozen = 30, kMostSlow = 5, kMostRender = 5;
++
++  struct Step {
++    bool stop = false;  // the freeze that is being recorded is over
++    std::string start;  // why to start one; empty: don't
++  };
++
++  // Many times a second, also while the game's frame takes long. since_frame_ms: how long it has taken so far.
++  Step Update(double now, double since_frame_ms, const renut::frame_stats::Snapshot& stats, bool recording) {
++    Step step;
++    if (!stats.history_count) return step;  // the game hasn't drawn yet
++    if (since_frame_ms < kFrozenMs) {
++      step.stop = recording && recording_freeze_;
++      frozen_ = recording_freeze_ = false;
++    }
++    if (recording) return step;
++    if (since_frame_ms >= kFrozenMs) {
++      if (!frozen_ && frozen_count_ < kMostFrozen) {
++        ++frozen_count_;
++        recording_freeze_ = true;
++        step.start = "frozen";
++      }
++      frozen_ = true;
++    } else if (const double ms = RecentMs(stats); ms > kSlowMs) {
++      if (slow_.Take(now, kMostSlow)) step.start = Reason("slow", ms);
++    } else if (stats.render_thread_known && stats.render_thread_ms > kRenderMs) {
++      if (render_.Take(now, kMostRender)) step.start = Reason("render thread", stats.render_thread_ms);
++    }
++    return step;
++  }
++
++ private:
++  struct Kind {
++    int count = 0;
++    double last = 0.0;
++    bool Take(double now, int most) {
++      if (count >= most || (count && now - last < kPauseSeconds)) return false;
++      ++count;
++      last = now;
++      return true;
++    }
++  };
++
++  // The last frames' average without the longest: one freeze among them is not a slow stretch.
++  static double RecentMs(const renut::frame_stats::Snapshot& stats) {
++    constexpr int kFrames = 20;
++    if (stats.history_count < kFrames) return 0.0;
++    double sum = 0.0, longest = 0.0;
++    for (int i = stats.history_count - kFrames; i < stats.history_count; ++i) {
++      sum += stats.history[i];
++      longest = std::max(longest, double(stats.history[i]));
++    }
++    return (sum - longest) / (kFrames - 1);
++  }
++
++  static std::string Reason(const char* what, double ms) {
++    char text[64];
++    std::snprintf(text, sizeof(text), "%s: %.1f ms a frame", what, ms);
++    return text;
++  }
++
++  bool frozen_ = false;            // this freeze has been seen
++  bool recording_freeze_ = false;  // the recording that runs is a freeze's
++  int frozen_count_ = 0;
++  Kind slow_, render_;
++};
++
++}  // namespace mgr
 diff --git a/app/mgr_src/mgr_game_folder.h b/app/mgr_src/mgr_game_folder.h
 new file mode 100644
 index 0000000..199b648
@@ -141,7 +235,7 @@ index 0000000..199b648
 +
 +}  // namespace mgr
 diff --git a/app/mgr_src/mgr_main.cpp b/app/mgr_src/mgr_main.cpp
-index c742579..dde36da 100644
+index c742579..b345ee6 100644
 --- a/app/mgr_src/mgr_main.cpp
 +++ b/app/mgr_src/mgr_main.cpp
 @@ -24,8 +24,12 @@
@@ -194,10 +288,10 @@ index c742579..dde36da 100644
 +# with half of its render backends, as in older versions.
 +#mgr_gpu_all_backends = false
 +
-+# For developers: a frame counter (1 = frames a second, 2 = with the times), and a CPU profile of the next 8 seconds
-+# in the profiles folder whenever the touch pad is held (it no longer opens the codec then).
++# For developers: a frame counter (1 = frames a second, 2 = with the times), and CPU profiles of every freeze and slow
++# part, which record by themselves to the profiles folder.
 +#mgr_frame_counter = 2
-+#mgr_profile_button = true
++#mgr_profile = true
 +)";
 +  }
 +#endif
@@ -324,24 +418,27 @@ index 0000000..11f6823
 +}
 diff --git a/app/mgr_src/mgr_ps4_dev.cpp b/app/mgr_src/mgr_ps4_dev.cpp
 new file mode 100644
-index 0000000..f698cf9
+index 0000000..8bcec4e
 --- /dev/null
 +++ b/app/mgr_src/mgr_ps4_dev.cpp
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,110 @@
 +// Metal Gear Rising on the PS4: the developers' frame counter (top-left corner) and CPU profile. The port has no menu:
 +// its settings are in mgr.toml, and with these two off, as they are by default, nothing here exists. Neither takes the
 +// pad from the game. The SDK's ImGui draws the counter in Renut's overlay, over every presented frame.
 +
 +#include "mgr_ps4_dev.h"
 +
++#include <filesystem>
++#include <string>
++
 +#include <imgui.h>
 +
 +#include <ps4_kit_diag.h>
 +
 +#include <rex/cvar.h>
-+#include <rex/input/ps4/ps4_input_driver.h>
 +#include <rex/logging.h>
 +
++#include "mgr_auto_profile.h"
 +#include "renut_engine/perf/frame_stats.h"
 +
 +REXCVAR_DEFINE_INT32(mgr_frame_counter, 0, "MGR",
@@ -349,47 +446,37 @@ index 0000000..f698cf9
 +                     "with the frame time and the game thread, render thread and GPU times a frame")
 +    .range(0, 2)
 +    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-+REXCVAR_DEFINE_BOOL(mgr_profile_button, false, "MGR",
-+                    "PS4, for developers: holding the touch pad records a CPU profile of the next 8 seconds, to "
-+                    "profiles/ in the data folder, and no longer opens the codec")
++REXCVAR_DEFINE_BOOL(mgr_profile, false, "MGR",
++                    "PS4, for developers: records a CPU profile by itself whenever the game freezes or slows down, to "
++                    "profiles/ in the data folder")
 +    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 +
 +namespace mgr::ps4 {
 +
 +namespace {
 +
-+// The burst profiler (ps4-kit's ps4_profile.cpp): every thread of the app sampled for this long, written to
-+// <data dir>/profiles/profile_<n>.txt.
-+constexpr double kProfileSeconds = 8.0;
-+
-+// How long the touch pad is held down to start it: a click by accident does nothing.
-+constexpr float kHoldSeconds = 0.4f;
-+
 +class DevOverlay final : public rex::ui::ImGuiDialog {
 + public:
 +  explicit DevOverlay(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
 +
 + protected:
++  // About every 16 ms on the UI thread, also while the game's frame takes long.
 +  void OnDraw(ImGuiIO& io) override {
-+    if (REXCVAR_GET(mgr_profile_button) && TouchPadHeld(io)) {
-+      ps4_profile_set_enabled(1);
-+      const bool started = ps4_profile_start(kProfileSeconds, "touch pad");
-+      REXLOG_INFO("[dev] CPU profile of {:.0f} s {}", kProfileSeconds, started ? "started" : "not started");
-+    }
++    if (REXCVAR_GET(mgr_profile)) Profile(io.DeltaTime);
 +    DrawCounter();
 +  }
 +
 + private:
-+  // Once for every hold: when the touch pad has been down for kHoldSeconds, counted from the first frame that saw it
-+  // down.
-+  bool TouchPadHeld(const ImGuiIO& io) {
-+    if (!ImGui::IsKeyDown(ImGuiKey_GamepadBack)) {
-+      touch_pad_down_ = -1.0f;
-+      return false;
-+    }
-+    const float before = touch_pad_down_;
-+    touch_pad_down_ = before < 0.0f ? 0.0f : before + io.DeltaTime;
-+    return before < kHoldSeconds && touch_pad_down_ >= kHoldSeconds;
++  // The burst profiler (ps4-kit's ps4_profile.cpp): every thread of the app, written to profiles/profile_<n>.txt.
++  void Profile(float seconds) {
++    now_ += seconds;
++    const AutoProfile::Step step = auto_profile_.Update(now_, renut::frame_stats::MsSinceFrame(),
++                                                        renut::frame_stats::Get(), ps4_profile_running() != 0);
++    if (step.stop) ps4_profile_set_enabled(0);
++    if (step.start.empty()) return;
++    ps4_profile_set_enabled(1);
++    const bool started = ps4_profile_start(AutoProfile::kSeconds, step.start.c_str());
++    REXLOG_INFO("[profile] {}: {}", step.start, started ? "recording" : "could not start");
 +  }
 +
 +  void DrawCounter() {
@@ -421,22 +508,33 @@ index 0000000..f698cf9
 +    ImGui::End();
 +  }
 +
-+  float touch_pad_down_ = -1.0f;  // seconds; -1 while it is up
++  AutoProfile auto_profile_;
++  double now_ = 0.0;  // seconds
 +};
++
++// Every session numbers its recordings from 1: those of the last one move to profiles-<n>.
++void KeepEarlierRecordings() {
++  const std::string folder = std::string(ps4_diag_data_dir()) + "/profiles";
++  std::error_code error;
++  if (!std::filesystem::exists(folder, error)) return;
++  int n = 1;
++  while (std::filesystem::exists(folder + "-" + std::to_string(n), error)) ++n;
++  std::filesystem::rename(folder, folder + "-" + std::to_string(n), error);
++  if (error) REXLOG_WARN("[profile] the last session's recordings will be overwritten: {}", error.message());
++}
 +
 +}  // namespace
 +
 +std::unique_ptr<rex::ui::ImGuiDialog> CreateDevOverlay(rex::ui::ImGuiDrawer* drawer) {
-+  // Holding it for a profile would open the codec over what is measured.
-+  rex::input::ps4::PS4InputDriver::touch_pad_is_back = !REXCVAR_GET(mgr_profile_button);
-+  if (REXCVAR_GET(mgr_frame_counter) <= 0 && !REXCVAR_GET(mgr_profile_button)) return nullptr;
++  if (REXCVAR_GET(mgr_profile)) KeepEarlierRecordings();
++  if (REXCVAR_GET(mgr_frame_counter) <= 0 && !REXCVAR_GET(mgr_profile)) return nullptr;
 +  return std::make_unique<DevOverlay>(drawer);
 +}
 +
 +}  // namespace mgr::ps4
 diff --git a/app/mgr_src/mgr_ps4_dev.h b/app/mgr_src/mgr_ps4_dev.h
 new file mode 100644
-index 0000000..4d1bcf3
+index 0000000..b42c3cf
 --- /dev/null
 +++ b/app/mgr_src/mgr_ps4_dev.h
 @@ -0,0 +1,15 @@
@@ -450,8 +548,8 @@ index 0000000..4d1bcf3
 +
 +namespace mgr::ps4 {
 +
-+// The frame counter and the CPU profile's button, for the whole session. Null unless mgr_frame_counter or
-+// mgr_profile_button is on in mgr.toml: then nothing of the port is drawn and the touch pad only opens the codec.
++// The frame counter and the CPU profile that records by itself, for the whole session. Null unless mgr_frame_counter or
++// mgr_profile is on in mgr.toml: then nothing of the port is drawn.
 +std::unique_ptr<rex::ui::ImGuiDialog> CreateDevOverlay(rex::ui::ImGuiDrawer* drawer);
 +
 +}  // namespace mgr::ps4
@@ -831,8 +929,33 @@ index 1e805be..cc0a9d5 100644
  #elif defined(__SWITCH__)
  
  // banjo-nx: the Switch has one window, libnx's default NWindow, which plume's VK_NN_vi_surface takes.
+diff --git a/app/src/renut_engine/gpu/backend/overlay_only.h b/app/src/renut_engine/gpu/backend/overlay_only.h
+new file mode 100644
+index 0000000..4387a86
+--- /dev/null
++++ b/app/src/renut_engine/gpu/backend/overlay_only.h
+@@ -0,0 +1,19 @@
++#pragma once
++// mgr-ps4: whether the renderer shows a frame of its own while the game draws none (Video::PresentOverlayOnly).
++
++namespace renut::gpu {
++
++struct OverlayOnly {
++  bool game_started = false;   // the game has its Direct3D device
++  bool has_overlay = false;    // there is something to show over the game's last frame, or over black
++  bool stall_present = false;  // banjo_renut_stall_present: show the last frame again without anything over it
++  // The system shows the app's own picture until its first frame (the PS4: pic0.png). A black one would end that long
++  // before the game has something to show.
++  bool start_picture = false;
++};
++
++constexpr bool PresentsOverlayOnly(const OverlayOnly &now) {
++  return now.has_overlay || (now.game_started ? now.stall_present : !now.start_picture);
++}
++
++} // namespace renut::gpu
 diff --git a/app/src/renut_engine/gpu/backend/present.cpp b/app/src/renut_engine/gpu/backend/present.cpp
-index 0340b26..9f7a5ef 100644
+index 0340b26..13eec03 100644
 --- a/app/src/renut_engine/gpu/backend/present.cpp
 +++ b/app/src/renut_engine/gpu/backend/present.cpp
 @@ -7,6 +7,7 @@
@@ -843,7 +966,15 @@ index 0340b26..9f7a5ef 100644
  #include <condition_variable>
  #include <cstdlib>
  #include <cstring>
-@@ -56,6 +57,17 @@ REXCVAR_DEFINE_BOOL(sa2_renut_gamma_ramp, true, "SA2/Renderer",
+@@ -19,6 +20,7 @@
+ 
+ #include "renut_engine/gpu/backend/backend.h"
+ #include "renut_engine/gpu/backend/gpu_profile.h"
++#include "renut_engine/gpu/backend/overlay_only.h"
+ #include "renut_engine/gpu/render/draw.h"
+ #include "renut_engine/gpu/render/textures.h"
+ #include "renut_engine/gpu/log.h"
+@@ -56,6 +58,17 @@ REXCVAR_DEFINE_BOOL(sa2_renut_gamma_ramp, true, "SA2/Renderer",
                      "Renut's renderer: apply the game's display gamma ramp at scan-out, as the Xbox 360's display "
                      "controller, the emulated GPU and the native renderer do (off: the frame as rendered, lighter)");
  
@@ -861,7 +992,7 @@ index 0340b26..9f7a5ef 100644
  REXCVAR_DEFINE_BOOL(renut_vsync, true, "Nuts&Bolts/Graphics",
                      "Show each frame at the display's refresh: no tearing, and the game runs at "
                      "the refresh rate (frame_cap then only limits below it). Off shows frames at "
-@@ -207,45 +219,165 @@ void UpdateGammaRampLocked(VideoState &s) {
+@@ -207,45 +220,165 @@ void UpdateGammaRampLocked(VideoState &s) {
    g.uploaded = version;
  }
  
@@ -1050,7 +1181,7 @@ index 0340b26..9f7a5ef 100644
    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
    cmd->drawInstanced(3, 1, 0, 0);
  }
-@@ -460,23 +592,31 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
+@@ -460,23 +593,31 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
    const uint32_t out_w = s.swap_chain->getWidth();
    const uint32_t out_h = s.swap_chain->getHeight();
  
@@ -1088,6 +1219,23 @@ index 0340b26..9f7a5ef 100644
      RecordScanOut(s, *image, out_w, out_h);
  
    cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(out_w), float(out_h)));
+@@ -620,7 +761,15 @@ void Video::PresentOverlayOnly() {
+   // new image's memory is not cleared (Vulkan's came zeroed), a full-screen frame of other data. With the overlay up
+   // the last frame is presented under it, but only from a texture a resolve wrote (else the overlay on black).
+   // banjo_renut_stall_present = true: as before.
+-  if (s.guest_ready && !banjo::renut_gpu::StallPresentOn() && !OverlayDrawer::HasLatest())
++#if defined(__PS4__)
++  constexpr bool kStartPicture = true;
++#else
++  constexpr bool kStartPicture = false;
++#endif
++  if (!PresentsOverlayOnly({.game_started = s.guest_ready,
++                            .has_overlay = OverlayDrawer::HasLatest(),
++                            .stall_present = banjo::renut_gpu::StallPresentOn(),
++                            .start_picture = kStartPicture}))
+     return;
+   PresentImage image =
+       s.guest_ready && s.last_front_buffer ? FrontBufferImageLocked(s.last_front_buffer) : PresentImage{};
 diff --git a/app/src/renut_engine/gpu/backend/video.cpp b/app/src/renut_engine/gpu/backend/video.cpp
 index 75b37c8..7022ec5 100644
 --- a/app/src/renut_engine/gpu/backend/video.cpp
@@ -5960,7 +6108,7 @@ index 0000000..a5f1c02
 +
 +}  // namespace renut::frame_stats
 diff --git a/app/src/renut_engine/perf/frame_stats.cpp b/app/src/renut_engine/perf/frame_stats.cpp
-index 7354f60..5630ed5 100644
+index 7354f60..b0d7d43 100644
 --- a/app/src/renut_engine/perf/frame_stats.cpp
 +++ b/app/src/renut_engine/perf/frame_stats.cpp
 @@ -3,10 +3,13 @@
@@ -6038,6 +6186,30 @@ index 7354f60..5630ed5 100644
      s.window_start = now;
      s.window_frames = 0;
      s.window_worst = 0.0;
+@@ -123,4 +152,11 @@ Snapshot Get() {
+   return s.snap;
+ }
+ 
++double MsSinceFrame() {
++  State& s = S();
++  std::lock_guard lock(s.mutex);
++  if (s.last_frame == Clock::time_point{}) return 0.0;
++  return std::chrono::duration<double, std::milli>(Clock::now() - s.last_frame).count();
++}
++
+ }  // namespace renut::frame_stats
+diff --git a/app/src/renut_engine/perf/frame_stats.h b/app/src/renut_engine/perf/frame_stats.h
+index 7baef6c..ad7b17b 100644
+--- a/app/src/renut_engine/perf/frame_stats.h
++++ b/app/src/renut_engine/perf/frame_stats.h
+@@ -44,4 +44,7 @@ void OnGameThreadWait(double ms);
+ 
+ Snapshot Get();
+ 
++// mgr-ps4: how long the game's frame has taken so far; 0 before the first.
++double MsSinceFrame();
++
+ } // namespace renut::frame_stats
 diff --git a/app/tests/run_mgr_file_changes_test.sh b/app/tests/run_mgr_file_changes_test.sh
 new file mode 100644
 index 0000000..ae02212
@@ -6101,6 +6273,141 @@ index 0000000..dfaa66a
 +# The rest of the SDK behind these files is never called here.
 +"$CXX" -fuse-ld=lld -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all "$OUT"/*.o -o "$OUT/test"
 +"$OUT/test"
+diff --git a/app/tests/test_mgr_auto_profile.cpp b/app/tests/test_mgr_auto_profile.cpp
+new file mode 100644
+index 0000000..ba5ed75
+--- /dev/null
++++ b/app/tests/test_mgr_auto_profile.cpp
+@@ -0,0 +1,129 @@
++// When the developers' CPU profile records by itself (mgr_auto_profile.h), with the frame times of real sessions.
++// clang++ -std=c++20 -I app/src -I app/mgr_src app/tests/test_mgr_auto_profile.cpp -o auto && ./auto
++#include "mgr_auto_profile.h"
++
++#include <cstdio>
++#include <string>
++#include <vector>
++
++static int g_failed = 0;
++#define CHECK(x) \
++  if (!(x)) std::printf("FAIL line %d: %s\n", __LINE__, #x), ++g_failed
++
++namespace {
++
++// A session: frames of a given length, looked at every 16 ms as the overlay does, also while a frame takes long.
++struct Session {
++  mgr::AutoProfile profile;
++  renut::frame_stats::Snapshot stats;
++  double now = 0.0, started_at = 0.0, frame_at = 0.0;
++  bool recording = false;
++  std::vector<std::string> starts;
++  std::vector<double> lengths;  // of the recordings, seconds
++
++  void End() {
++    recording = false;
++    lengths.push_back(now - started_at);
++  }
++  void Look() {
++    if (recording && now - started_at >= mgr::AutoProfile::kSeconds) End();
++    const mgr::AutoProfile::Step step = profile.Update(now, (now - frame_at) * 1000.0, stats, recording);
++    if (step.stop && recording) End();
++    if (step.start.empty()) return;
++    CHECK(!recording);
++    recording = true;
++    started_at = now;
++    starts.push_back(step.start);
++  }
++  void Frame(double ms, double render_ms = 10.0) {
++    for (double at = 16.0; at < ms; at += 16.0) {
++      now += 0.016;
++      Look();
++    }
++    now = frame_at + ms / 1000.0;
++    frame_at = now;
++    if (stats.history_count == stats.kHistory) {
++      for (int i = 1; i < stats.kHistory; ++i) stats.history[i - 1] = stats.history[i];
++      --stats.history_count;
++    }
++    stats.history[stats.history_count++] = float(ms);
++    stats.render_thread_ms = render_ms;
++    stats.render_thread_known = true;
++    Look();
++  }
++  void Play(double seconds, double ms, double render_ms = 10.0) {
++    for (const double end = now + seconds; now < end;) Frame(ms, render_ms);
++  }
++  int Count(const char* reason) const {
++    int n = 0;
++    for (const std::string& s : starts) n += s.rfind(reason, 0) == 0;
++    return n;
++  }
++};
++
++}  // namespace
++
++int main() {
++  {  // nothing to find: a steady 60, a cutscene's steady 30, a stutter of three refreshes
++    Session s;
++    s.Play(60, 16.7);
++    s.Play(60, 33.4);
++    for (int i = 0; i < 30; ++i) s.Play(1, 16.7), s.Frame(50.0);
++    CHECK(s.starts.empty());
++  }
++  {  // before the game's first frame nothing is known
++    Session s;
++    s.now = s.frame_at = 5.0;
++    for (int i = 0; i < 500; ++i) s.Look();
++    CHECK(s.starts.empty());
++  }
++  {  // the door in chapter 2: one recording of the long frame alone, and none of the play after it
++    Session s;
++    s.Play(10, 16.7);
++    s.Frame(830.7);
++    s.Frame(218.0);
++    s.Play(20, 25.0, 17.0);
++    CHECK(s.Count("frozen") == 2 && s.starts.size() == 2);
++    CHECK(s.lengths.size() == 2 && s.lengths[0] > 0.6 && s.lengths[0] < 0.75);
++  }
++  {  // a freeze that lasts longer than a recording is recorded once
++    Session s;
++    s.Play(1, 16.7);
++    s.Frame(30000.0);
++    CHECK(s.Count("frozen") == 1);
++  }
++  {  // Blade Mode, 20 frames a second: at once, and again only after a pause
++    Session s;
++    s.Play(10, 18.4, 15.6);
++    CHECK(s.starts.empty());
++    s.Play(3, 50.6, 16.7);
++    CHECK(s.Count("slow") == 1 && s.recording);
++    s.Play(20, 50.6, 16.7);
++    CHECK(s.Count("slow") == 1 && !s.recording);
++    s.Play(20, 50.6, 16.7);
++    CHECK(s.Count("slow") == 2);
++    s.Play(600, 50.6, 16.7);
++    CHECK(s.Count("slow") == mgr::AutoProfile::kMostSlow);
++  }
++  {  // Metal Gear RAY: 43.6 frames a second, held up by the render thread
++    Session s;
++    s.Play(10, 22.9, 20.8);
++    CHECK(s.Count("render thread") == 1 && s.starts.size() == 1);
++    s.Play(600, 22.9, 20.8);
++    CHECK(s.Count("render thread") == mgr::AutoProfile::kMostRender);
++  }
++  {  // the loading at the start doesn't use up what the play needs
++    Session s;
++    for (int i = 0; i < 100; ++i) s.Play(1, 16.7), s.Frame(400.0);
++    CHECK(s.Count("frozen") == mgr::AutoProfile::kMostFrozen);
++    s.Play(3, 50.6);
++    CHECK(s.Count("slow") == 1);
++  }
++  {  // the reason says how slow it was
++    Session s;
++    s.Play(3, 50.6, 16.7);
++    CHECK(!s.starts.empty() && s.starts[0] == "slow: 50.6 ms a frame");
++  }
++  std::printf("%s\n", g_failed ? "failed" : "ok");
++  return g_failed != 0;
++}
 diff --git a/app/tests/test_mgr_check_ahead.cpp b/app/tests/test_mgr_check_ahead.cpp
 new file mode 100644
 index 0000000..c7adadd
@@ -7069,12 +7376,48 @@ index 0000000..d14d705
 +  std::printf("%d failed\n", failures);
 +  return failures != 0;
 +}
+diff --git a/app/tests/test_mgr_overlay_only.cpp b/app/tests/test_mgr_overlay_only.cpp
+new file mode 100644
+index 0000000..3d8c94c
+--- /dev/null
++++ b/app/tests/test_mgr_overlay_only.cpp
+@@ -0,0 +1,30 @@
++// When the renderer shows a frame of its own while the game draws none (overlay_only.h).
++// clang++ -std=c++20 -I app/src app/tests/test_mgr_overlay_only.cpp -o overlay && ./overlay
++#include "renut_engine/gpu/backend/overlay_only.h"
++
++#include <cstdio>
++#include <initializer_list>
++
++using renut::gpu::OverlayOnly;
++using renut::gpu::PresentsOverlayOnly;
++
++static int g_failed = 0;
++#define CHECK(x) \
++  if (!(x)) std::printf("FAIL line %d: %s\n", __LINE__, #x), ++g_failed
++
++int main() {
++  // The PS4 shows the package's picture until the first frame: a black one before the game's would end it.
++  CHECK(!PresentsOverlayOnly({.game_started = false, .has_overlay = false, .start_picture = true}));
++  CHECK(PresentsOverlayOnly({.game_started = false, .has_overlay = true, .start_picture = true}));
++  // Elsewhere the window would show whatever was behind it.
++  CHECK(PresentsOverlayOnly({.game_started = false, .has_overlay = false, .start_picture = false}));
++  // While the game loads, its last frame stays, unless there is something to show over it.
++  for (const bool picture : {false, true}) {
++    CHECK(!PresentsOverlayOnly({.game_started = true, .has_overlay = false, .start_picture = picture}));
++    CHECK(PresentsOverlayOnly({.game_started = true, .has_overlay = true, .start_picture = picture}));
++    CHECK(PresentsOverlayOnly(
++        {.game_started = true, .has_overlay = false, .stall_present = true, .start_picture = picture}));
++  }
++  std::printf("%s\n", g_failed ? "failed" : "ok");
++  return g_failed != 0;
++}
 diff --git a/app/tests/test_mgr_ps4_pad.cpp b/app/tests/test_mgr_ps4_pad.cpp
 new file mode 100644
-index 0000000..2f91f66
+index 0000000..8ac4f46
 --- /dev/null
 +++ b/app/tests/test_mgr_ps4_pad.cpp
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,328 @@
 +// The PS4 port's controls, on the PC: the real pad driver, the menus' pad reader and the real developer overlay, fed by a
 +// simulated DualShock 4. The port has no menu of its own: every button is the game's. OPTIONS is Start, the touch pad's
 +// click Back (the codec), L3+R3 the game's Ripper Mode.
@@ -7082,6 +7425,8 @@ index 0000000..2f91f66
 +
 +#include <cstdio>
 +#include <cstring>
++#include <filesystem>
++#include <fstream>
 +#include <iterator>
 +#include <memory>
 +#include <string>
@@ -7122,16 +7467,26 @@ index 0000000..2f91f66
 +  list->userId[0] = 1;
 +  return 0;
 +}
-+const char* ps4_diag_data_dir(void) { return "/tmp"; }
++static std::string g_data_dir;
++const char* ps4_diag_data_dir(void) { return g_data_dir.c_str(); }
 +static int g_profiles = 0;
-+void ps4_profile_set_enabled(int) {}
-+bool ps4_profile_start(double, const char*) { return ++g_profiles, true; }
-+int ps4_profile_running(void) { return 0; }
++static bool g_profile_enabled = false, g_profile_running = false;
++void ps4_profile_set_enabled(int on) {
++  g_profile_enabled = on != 0;
++  g_profile_running &= g_profile_enabled;
++}
++bool ps4_profile_start(double, const char*) {
++  if (!g_profile_enabled || g_profile_running) return false;
++  return ++g_profiles, g_profile_running = true;
++}
++int ps4_profile_running(void) { return g_profile_running; }
 +}
 +static uint64_t g_now_ms = 1000;
 +uint64_t rex::chrono::Clock::QueryHostUptimeMillis() { return g_now_ms; }
++static double g_since_frame_ms = 0.0;
 +namespace renut::frame_stats {
-+Snapshot Get() { return {}; }
++Snapshot Get() { return {.history_count = 1}; }
++double MsSinceFrame() { return g_since_frame_ms; }
 +}  // namespace renut::frame_stats
 +namespace rex::ui {
 +void ImGuiDrawer::AddDialog(ImGuiDialog*) {}
@@ -7144,16 +7499,18 @@ index 0000000..2f91f66
 +constexpr uint16_t kBack = rex::input::X_INPUT_GAMEPAD_BACK;
 +constexpr uint16_t kStart = rex::input::X_INPUT_GAMEPAD_START;
 +constexpr uint16_t kSticks = rex::input::X_INPUT_GAMEPAD_LEFT_THUMB | rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB;
-+constexpr int kTap = 100, kAlmost = 300, kHold = 600;  // how long a button is down, in ms
++constexpr int kTap = 100, kHold = 600;  // how long a button is down, in ms
 +constexpr int kFrame = 16;
 +
 +// One run of the game: frames in which the game reads its pad and the menus are drawn, in either order.
 +class Session {
 + public:
-+  Session(bool game_first, int counter, bool profile_button) : game_first_(game_first), driver_(nullptr, 0) {
++  Session(bool game_first, int counter, bool profile) : game_first_(game_first), driver_(nullptr, 0) {
 +    g_profiles = 0;
++    g_profile_enabled = g_profile_running = false;
++    g_since_frame_ms = 0.0;
 +    rex::cvar::SetFlagByName("mgr_frame_counter", std::to_string(counter));
-+    rex::cvar::SetFlagByName("mgr_profile_button", profile_button ? "true" : "false");
++    rex::cvar::SetFlagByName("mgr_profile", profile ? "true" : "false");
 +    g_pad = {};
 +    g_pad.connected = 1;
 +    g_pad.leftStick = g_pad.rightStick = {128, 128};
@@ -7184,10 +7541,13 @@ index 0000000..2f91f66
 +    Press(buttons, ms);
 +    Release();
 +  }
-+  // One frame that takes this long, as while the game loads.
-+  void LongFrame(uint32_t buttons, int ms) {
-+    g_pad.buttons = buttons;
-+    Run(1, ms);
++  // The game's frame takes this long, as while it loads; the menus go on.
++  void Freeze(int ms) {
++    for (int at = 0; at < ms; at += kFrame) {
++      g_since_frame_ms = at;
++      Run(1);
++    }
++    g_since_frame_ms = 0.0;
 +  }
 +  void Reconnect(uint32_t buttons) {
 +    g_pad.connected = 0;
@@ -7215,11 +7575,11 @@ index 0000000..2f91f66
 +    driver_.EnumerateDevices(devices);
 +    id_ = devices.at(0).id;
 +  }
-+  void Run(int frames, int frame_ms = kFrame) {
++  void Run(int frames) {
 +    for (int i = 0; i < frames; ++i) {
-+      g_now_ms += frame_ms;
++      g_now_ms += kFrame;
 +      if (game_first_) PollGame();
-+      DrawMenus(frame_ms);
++      DrawMenus();
 +      if (!game_first_) PollGame();
 +    }
 +  }
@@ -7228,9 +7588,9 @@ index 0000000..2f91f66
 +    driver_.GetDeviceState(id_, &state);
 +    seen_ |= uint16_t(state.gamepad.buttons);
 +  }
-+  void DrawMenus(int frame_ms) {  // ImGuiDrawer::Draw
++  void DrawMenus() {  // ImGuiDrawer::Draw
 +    ImGuiIO& io = ImGui::GetIO();
-+    io.DeltaTime = float(frame_ms) / 1000.0f;
++    io.DeltaTime = float(kFrame) / 1000.0f;
 +    rex::ui::ps4::UiEntry entry;
 +    rex::ui::ps4::ReadUiEntry(entry);
 +    rex::ui::ps4::ApplyEntry(io, entry);
@@ -7278,7 +7638,7 @@ index 0000000..2f91f66
 +  const char* name;
 +  void (*run)(Session&);
 +  int counter = 0;
-+  bool profile_button = false;
++  bool profile = false;
 +};
 +void EveryButtonIsTheGames(Session& s) {
 +  for (const auto& [button, seen] : kButtons) {
@@ -7320,35 +7680,51 @@ index 0000000..2f91f66
 +     }},
 +    {"the developers' counter is drawn", [](Session& s) { CHECK(s.Windows() == 1); }, 1},
 +    {"with the counter every button is still the game's", EveryButtonIsTheGames, 2},
-+    {"with the counter alone the touch pad starts no profile",
++    {"with the profile on every button is still the game's", EveryButtonIsTheGames, 0, true},
++    {"the profile records a freeze by itself, until it is over",
 +     [](Session& s) {
-+       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, kHold);
++       CHECK(s.Windows() == 0);
++       s.Freeze(800);
++       CHECK(s.Profiles() == 1);
++       CHECK(s.Windows() == 1);  // the note that it records
++       s.Release();
++       CHECK(!g_profile_running);
++       CHECK(s.Windows() == 0);
++       s.Freeze(800);
++       CHECK(s.Profiles() == 2);
++     },
++     0, true},
++    {"with the counter alone nothing is recorded",
++     [](Session& s) {
++       s.Freeze(800);
 +       CHECK(s.Profiles() == 0);
 +     },
 +     1},
-+    {"the developers' button starts one profile when the touch pad is held",
-+     [](Session& s) {
-+       CHECK(s.Windows() == 0);
-+       s.Press(ORBIS_PAD_BUTTON_TOUCH_PAD, 5 * kHold);
-+       CHECK(s.Profiles() == 1);
-+       s.Release();
-+       CHECK(s.GameSaw() == 0);  // or the codec would open over the fight that is measured
-+     },
-+     0, true},
-+    {"the developers' button ignores a touch pad that is not held long enough",
-+     [](Session& s) {
-+       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD);
-+       s.Tap(ORBIS_PAD_BUTTON_TOUCH_PAD, kAlmost);
-+       s.LongFrame(ORBIS_PAD_BUTTON_TOUCH_PAD, 1000);
-+       s.Release();
-+       CHECK(s.Profiles() == 0);
-+     },
-+     0, true},
 +};
++
++// Each session's recordings are numbered from 1: the last session's go to a folder of their own before that.
++bool EarlierRecordingsAreKept() {
++  const std::filesystem::path data = g_data_dir;
++  const auto read = [&](const char* name) {
++    std::string text;
++    std::ifstream(data / name) >> text;
++    return text;
++  };
++  for (const char* session : {"first", "second"}) {
++    std::filesystem::create_directories(data / "profiles");
++    std::ofstream(data / "profiles/profile_1.txt") << session;
++    Session(true, 0, true);
++  }
++  { Session(true, 0, true); }  // one that recorded nothing leaves nothing
++  return read("profiles-1/profile_1.txt") == "first" && read("profiles-2/profile_1.txt") == "second" &&
++         !std::filesystem::exists(data / "profiles") && !std::filesystem::exists(data / "profiles-3");
++}
 +
 +}  // namespace
 +
 +int main() {
++  char data_dir[] = "/tmp/mgr-pad-test-XXXXXX";
++  g_data_dir = mkdtemp(data_dir);
 +  int failed = 0;
 +  for (const bool game_first : {true, false}) {
 +    std::printf("%s\n", game_first ? "the game reads the pad first" : "the menus read the pad first");
@@ -7356,14 +7732,18 @@ index 0000000..2f91f66
 +      const int before = g_failures;
 +      g_test = test.name;
 +      {
-+        Session session(game_first, test.counter, test.profile_button);
++        Session session(game_first, test.counter, test.profile);
 +        test.run(session);
 +      }
 +      if (g_failures == before) std::printf("  ok   %s\n", test.name);
 +      failed += g_failures != before;
 +    }
 +  }
-+  std::printf("%d of %zu failed\n", failed, 2 * std::size(kTests));
++  const bool kept = EarlierRecordingsAreKept();
++  std::printf("%s an earlier session's recordings are kept\n", kept ? "ok  " : "FAIL");
++  failed += !kept;
++  std::filesystem::remove_all(g_data_dir);
++  std::printf("%d of %zu failed\n", failed, 2 * std::size(kTests) + 1);
 +  return failed != 0;
 +}
 diff --git a/app/tests/test_mgr_skip_logos.cpp b/app/tests/test_mgr_skip_logos.cpp
@@ -8184,10 +8564,10 @@ index 3e980d4..9bac7bd 100644
  #endif
 diff --git a/sdk/include/rex/input/ps4/ps4_input_driver.h b/sdk/include/rex/input/ps4/ps4_input_driver.h
 new file mode 100644
-index 0000000..4a9b947
+index 0000000..56b7d58
 --- /dev/null
 +++ b/sdk/include/rex/input/ps4/ps4_input_driver.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,67 @@
 +/**
 + * @file        rex/input/ps4/ps4_input_driver.h
 + * @brief       Input driver for DualShock 4 pads on the PS4 through libScePad
@@ -8199,7 +8579,6 @@ index 0000000..4a9b947
 +#pragma once
 +
 +#include <array>
-+#include <atomic>
 +#include <cstdint>
 +#include <mutex>
 +#include <vector>
@@ -8212,9 +8591,6 @@ index 0000000..4a9b947
 + public:
 +  // One pad per signed-in user, as many as the 360 has players.
 +  static constexpr size_t kSlotCount = 4;
-+
-+  // Whether the game gets the touch pad's click, as BACK. An app that uses it for something else says no.
-+  static inline std::atomic<bool> touch_pad_is_back{true};
 +
 +  explicit PS4InputDriver(rex::ui::Window* window, size_t window_z_order);
 +  ~PS4InputDriver() override;
@@ -8502,7 +8878,7 @@ index bae1eb6..c1e2b2c 100644
    std::vector<uint8_t> stack_;
 diff --git a/sdk/include/rex/ui/ps4_imgui_input.h b/sdk/include/rex/ui/ps4_imgui_input.h
 new file mode 100644
-index 0000000..444701f
+index 0000000..2c1e09f
 --- /dev/null
 +++ b/sdk/include/rex/ui/ps4_imgui_input.h
 @@ -0,0 +1,143 @@
@@ -8534,7 +8910,7 @@ index 0000000..444701f
 + * Buttons as in the PS4's own menus: Cross accepts, Circle goes back, Triangle edits a field, the D-pad moves, the left
 + * stick scrolls, L1/R1 change tabs. Square is not passed: held, it is ImGui's window selector, which takes the focus
 + * away from the menu. The touch pad's click is passed as GamepadBack (nothing in ImGui uses it), for an app's shortcut;
-+ * the game gets it too unless PS4InputDriver::touch_pad_is_back is off.
++ * the game gets it too.
 + */
 +namespace rex::ui::ps4 {
 +
@@ -11348,7 +11724,7 @@ index 06dcabb..d315394 100644
        if (switch_driver->Setup() == X_STATUS_SUCCESS) {
 diff --git a/sdk/src/input/ps4/ps4_input_driver.cpp b/sdk/src/input/ps4/ps4_input_driver.cpp
 new file mode 100644
-index 0000000..f2f0d77
+index 0000000..f4d554b
 --- /dev/null
 +++ b/sdk/src/input/ps4/ps4_input_driver.cpp
 @@ -0,0 +1,392 @@
@@ -11403,6 +11779,7 @@ index 0000000..f2f0d77
 +    {ORBIS_PAD_BUTTON_SQUARE, X_INPUT_GAMEPAD_X},
 +    {ORBIS_PAD_BUTTON_TRIANGLE, X_INPUT_GAMEPAD_Y},
 +    {ORBIS_PAD_BUTTON_OPTIONS, X_INPUT_GAMEPAD_START},
++    {ORBIS_PAD_BUTTON_TOUCH_PAD, X_INPUT_GAMEPAD_BACK},
 +    {ORBIS_PAD_BUTTON_L3, X_INPUT_GAMEPAD_LEFT_THUMB},
 +    {ORBIS_PAD_BUTTON_R3, X_INPUT_GAMEPAD_RIGHT_THUMB},
 +    {ORBIS_PAD_BUTTON_L1, X_INPUT_GAMEPAD_LEFT_SHOULDER},
@@ -11575,7 +11952,6 @@ index 0000000..f2f0d77
 +  for (const ButtonMap& m : kButtons) {
 +    if (d.buttons & m.ds4) buttons |= m.xinput;
 +  }
-+  if (touch_pad_is_back && (d.buttons & ORBIS_PAD_BUTTON_TOUCH_PAD)) buttons |= X_INPUT_GAMEPAD_BACK;
 +  pad.buttons = buttons;
 +  pad.left_trigger = d.analogButtons.l2;
 +  pad.right_trigger = d.analogButtons.r2;

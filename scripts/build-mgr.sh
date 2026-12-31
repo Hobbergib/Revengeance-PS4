@@ -25,6 +25,8 @@
 #   ~/mgr-build/build-pc          the Linux program (sa2, librexruntime.so)
 #   ~/mgr-build/patches           changed parts of the game's files, for the package (or MGR_PATCHES=<folder>): the PS3
 #                                 icons of scripts/dumps/ps3_icons.py (game data: never distribute)
+#   ~/mgr-build/pictures          icon0.png (512x512), pic0.png and pic1.png (1920x1080) for the package, any of them: the
+#                                 PS3's with scripts/dumps/ps3_pictures.py (game art: never distribute)
 #   ~/mgr-build/ps3-movies        the PS3's movies of scripts/dumps/ps3_movies.py, for MGR_FULL=1 and the PC version
 #   ~/mgr-build/shaders           the shader containers and the SPIR-V cache (game data: never distribute)
 #
@@ -231,14 +233,18 @@ pkg)
     rm -rf "$STAGE"
     mkdir -p "$STAGE/sce_sys"
     cp "$EBOOT" "$STAGE/eboot.bin"
-    if [ -f "$HERE/sce_sys/icon0.png" ]; then
-        cp "$HERE/sce_sys/icon0.png" "$STAGE/sce_sys/"
-    else
+    # The PS4 shows icon0 and pic1 on the home screen, and pic0 while the game starts.
+    for picture in icon0 pic0 pic1; do
+        [ ! -f "$MGR/pictures/$picture.png" ] || cp "$MGR/pictures/$picture.png" "$STAGE/sce_sys/"
+    done
+    if [ -n "$(ls "$STAGE/sce_sys")" ]; then
+        echo "== with your own pictures ($(ls "$STAGE/sce_sys" | xargs)): if they are the game's, don't publish it"
+    fi
+    if [ ! -f "$STAGE/sce_sys/icon0.png" ]; then
         # The game's cover (upstream app/icon_mgr.jpg), at the PS4's size.
         python3 -c "from PIL import Image; import sys; Image.open(sys.argv[1]).convert('RGB').resize((512, 512), Image.LANCZOS).save(sys.argv[2])" \
             "$SRC/app/icon_mgr.jpg" "$STAGE/sce_sys/icon0.png"
     fi
-    [ -f "$HERE/sce_sys/pic1.png" ] && cp "$HERE/sce_sys/pic1.png" "$STAGE/sce_sys/"
     if [ -d "$PATCHES" ]; then
         (cd "$PATCHES" && find . -name '*.rxpatch' -print0 | tar --null -cf - -T -) | tar -xf - -C "$STAGE" \
             --one-top-level=patches
